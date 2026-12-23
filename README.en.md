@@ -1,6 +1,10 @@
-# TG Deleter
+# TG Chat Manager
 
 [Русский](README.md) · **English**
+
+<p align="center">
+  <img src="docs/readme/cover.en.webp" width="720" alt="TG Chat Manager · select messages and export a chat">
+</p>
 
 [![Release](https://img.shields.io/github/v/release/therudywolf/tg-deleter?include_prereleases)](https://github.com/therudywolf/tg-deleter/releases/latest)
 [![Tests](https://github.com/therudywolf/tg-deleter/actions/workflows/tests.yml/badge.svg)](https://github.com/therudywolf/tg-deleter/actions/workflows/tests.yml)
