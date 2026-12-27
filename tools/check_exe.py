@@ -31,7 +31,6 @@ import types
 
 PYC = "compiled .pyc bundled as data (it holds the path of the folder it was compiled in)"
 ABSOLUTE = "absolute file name in a bundled module"
-SHOWN = 3
 
 
 def _short_path(path):
@@ -226,21 +225,22 @@ def read_words(path):
 
 def show(report, exe, paths, words):
     """Напечатать итог и вернуть код выхода."""
-    print(f"{os.path.basename(exe)}: {report.entries} archive entries, {report.modules} modules in the PYZ")
+    print(f"Checked {report.entries} archive entries and {report.modules} modules in the PYZ")
     looked = [f"{len(paths)} folder(s) of this machine", "bundled .pyc", "absolute file names"]
     if words:
         looked.append(f"{len(words)} extra word(s)")
     print("Looked for: " + ", ".join(looked))
+    # Не переносим содержимое совпадений, имена файлов и тексты исключений в публичный лог.
+    totals = {}
     for what, places in report.found.items():
-        print(f"FOUND {what}: {len(places)} place(s)")
-        for where, context in places[:SHOWN]:
-            print(f"    {where}" + (f" :: {context}" if context else ""))
-        if len(places) > SHOWN:
-            print(f"    ... and {len(places) - SHOWN} more")
+        kind = what.split(":", 1)[0]
+        if kind not in (PYC, ABSOLUTE, "Windows system DLL", "path of this machine", "word"):
+            kind = "other"
+        totals[kind] = totals.get(kind, 0) + len(places)
+    for kind, count in totals.items():
+        print(f"FOUND {kind}: {count} place(s)")
     if report.unread:
-        print(f"Could not read {len(report.unread)} entries, the check is incomplete:")
-        for line in report.unread[:SHOWN]:
-            print(f"    {line}")
+        print(f"Could not read {len(report.unread)} entries. The check is incomplete.")
     if report.found:
         return 1
     if report.unread:
@@ -265,12 +265,12 @@ def main(argv=None):
         pass
 
     if not os.path.isfile(args.exe):
-        print(f"{args.exe}: no such file")
+        print("EXE: no such file")
         return 2
     try:
         words = read_words(args.words) if args.words else []
-    except OSError as exc:
-        print(f"{args.words}: {exc}")
+    except (OSError, UnicodeError):
+        print("Cannot read the extra word list.")
         return 2
     try:
         from PyInstaller.archive.readers import CArchiveReader
@@ -280,8 +280,8 @@ def main(argv=None):
     paths = machine_paths(root)
     try:
         report = inspect(CArchiveReader(args.exe), paths, words)
-    except Exception as exc:
-        print(f"{args.exe}: cannot read the archive: {exc}")
+    except Exception:
+        print("EXE: cannot read the archive.")
         return 2
     return show(report, args.exe, paths, words)
 

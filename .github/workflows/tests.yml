@@ -49,6 +49,25 @@ jobs:
             requirements*.txt
             pyproject.toml
 
+      - name: Reject ignored files in the Git index
+        run: python tools/check_tracked.py
+
+      - name: Check the Docker context with synthetic private files
+        if: runner.os == 'Linux' && matrix.python-version == '3.13'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ctx="$(mktemp -d)"
+          out="$(mktemp -d)"
+          mkdir -p "$ctx/ui" "$ctx/exports" "$ctx/.codex"
+          cp .dockerignore requirements.txt core.py script.py gui.py VERSION LICENSE NOTICE THIRD_PARTY_NOTICES.md "$ctx/"
+          cp ui/*.py "$ctx/ui/"
+          touch "$ctx/api_config.json" "$ctx/demo.session" "$ctx/.env" "$ctx/exports/chat.csv" \
+                "$ctx/ui/nested.session" "$ctx/ui/demo.log" "$ctx/ui/export.json" "$ctx/.codex/notes.md"
+          printf 'FROM scratch\nCOPY . /\n' | docker build --network=none --output "type=local,dest=$out" -f - "$ctx"
+          diff -u <(printf '%s\n' requirements.txt core.py script.py gui.py VERSION LICENSE NOTICE THIRD_PARTY_NOTICES.md ui/*.py | sort) \
+                  <(cd "$out" && find . -type f -printf '%P\n' | sort)
+
       - name: Install system packages for the GUI tests
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y xvfb

@@ -201,3 +201,15 @@ def test_read_words(tmp_path):
 def test_system_dll_is_rejected(name):
     report = check_exe.inspect(FakeArchive({name: b"demo", "vcruntime140.dll": b"demo"}))
     assert report.found == {"Windows system DLL": [(name, "")]}
+
+
+def test_check_output_keeps_paths_matches_and_errors_private(capsys):
+    marker = "mock-sensitive-marker"
+    archive = FakeArchive(entries={marker + ".txt": ("prefix " + marker + " suffix").encode(),
+                                  "broken": OSError(marker)})
+    report = check_exe.inspect(archive, [HOME], [marker])
+    report.add(check_exe.ABSOLUTE, marker, HOME)
+    assert check_exe.show(report, marker, [HOME], [marker]) == 1
+    output = capsys.readouterr().out
+    assert "FOUND word" in output and "Could not read 1" in output
+    assert not any(term in output for term in (marker, "prefix", "suffix", HOME))

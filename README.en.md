@@ -1,29 +1,43 @@
 # TG Chat Manager
 
-[Русский](README.md) · **English** · [Sign in](#first-sign-in) · [Search & export](#search-review-and-export) · [Credit](#licence)
+[Русский](README.md) · **English** · [Guide](docs/GUIDE.en.md) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
 
 <p align="center">
-  <img src="docs/readme/cover.en.webp" width="720" alt="TG Chat Manager · select messages and export a chat">
+  <img src="docs/readme/cover.en.webp" width="720" alt="A selected conversation becomes an export file">
 </p>
 
-[![Release](https://img.shields.io/github/v/release/therudywolf/tg-chat-manager?include_prereleases)](https://github.com/therudywolf/tg-chat-manager/releases/tag/v0.9.0-beta.4)
-[![Tests](https://github.com/therudywolf/tg-chat-manager/actions/workflows/tests.yml/badge.svg)](https://github.com/therudywolf/tg-chat-manager/actions/workflows/tests.yml)
-[![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/license-PolyForm%20NC%201.0.0-orange)](LICENSE)
-![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4)
+Find your own Telegram messages, review your selection and export conversations with attachments. Switch accounts and manage group members in the same window.
 
-Use TG Chat Manager to find and delete your own Telegram messages, manage members and save conversations with attachments to disk. It supports multiple accounts on Windows 10 and 11. The interface is in Russian.
+**[Download for Windows x64](https://github.com/therudywolf/tg-chat-manager/releases/download/v0.9.0-beta.4/TGChatManager-0.9.0-beta.4-windows-x64.zip)** · [0.9.0-beta.4](https://github.com/therudywolf/tg-chat-manager/releases/tag/v0.9.0-beta.4) · [Verify the ZIP](docs/GUIDE.en.md#verify-the-zip)
+
+Windows 10 and 11 · Russian interface · Portable app
+
+[Sign in](#first-sign-in) · [Search and export](#search-review-and-export) · [Deletion](#deleting-messages) · [Members](#members-and-limits) · [Build](#run-from-source)
+
+<details>
+<summary>See the interface with fictional accounts and chats</summary>
+
+All screenshots use fictional accounts and chats. Search was tested with a simulated Telegram client. Results on a live account may differ.
 
 ![Chats where the scan found your messages](docs/img/main.png)
 
 [Light theme](docs/img/main-light.png) · [Settings](docs/img/preferences.png) · [Review deletion](docs/img/actions.png)
 
+| Chat messages | Members |
+|---|---|
+| ![Search and date range in a chat](docs/img/messages.png) | ![Shared chats and available actions](docs/img/members.png) |
+| **Export** | **Confirmation** |
+| ![Selected chats, attachment types and export progress](docs/img/export.png) | ![Confirming an action in multiple chats](docs/img/confirm.png) |
+
+</details>
+
 ## First sign-in
 
-**[Download TG Chat Manager 0.9.0-beta.4 for Windows 10 and 11 (x64)](https://github.com/therudywolf/tg-chat-manager/releases/download/v0.9.0-beta.4/TGChatManager-0.9.0-beta.4-windows-x64.zip)** · [Terms and SHA-256](https://github.com/therudywolf/tg-chat-manager/releases/tag/v0.9.0-beta.4)
-
-1. Compare the ZIP's SHA-256 checksum with the release page. Extract the archive to a private, writable folder. Review the [Windows build terms](docs/licenses/WINDOWS.txt). If you agree, run `TGChatManager.exe`. No installer is needed. Windows may warn because the executables are unsigned.
-2. Create an app at [my.telegram.org/apps](https://my.telegram.org/apps). Start TG Chat Manager, enter your `api_id` and `api_hash` during setup or in “Настройки” (Settings) and press “Сохранить” (Save).
+1. Compare the ZIP’s SHA-256 checksum with the release page. Extract the archive to a private, writable folder. Review the [Windows build terms](docs/licenses/WINDOWS.txt). If you agree, run `TGChatManager.exe`. No installer is needed. Windows may warn because the executables are unsigned.
+2. Create an app at [my.telegram.org/apps](https://my.telegram.org/apps). Enter your `api_id` and `api_hash` during setup or in “Настройки” (Settings) and press “Сохранить” (Save).
 3. Add an account in the sidebar. Enter your phone number, login code and two-step verification password if enabled.
+
+**Upgrading from TG Deleter.** Quit via “Выход” (Exit) and make a secure backup of the application folder. Extract the entire ZIP into the same folder and replace the program files. Existing settings and sessions stay in place. The archive includes an identical `TGDeleter.exe` for old shortcuts. Run only one EXE at a time.
 
 **Keep the app folder private.** It contains `api_config.json` with credentials in plain text, sessions and a log. A `.session` file grants account access. If one leaks, end that session in Telegram under Settings → Devices. [Files to protect](SECURITY.md).
 
@@ -44,14 +58,6 @@ In an open chat, search checks previews (the first 50 characters of text or capt
 In “Экспорт” (Export), select chats and optionally enable “Скачивать вложения” (Download attachments). Check the per-chat limit in Settings (`export_message_limit`, blank for all available history), then press “Экспортировать выбранные” (Export selected). The app reads accessible history **from all senders** without a prior scan. Scan results, text search and deletion dates do not restrict it.
 
 Each new `TG_Chat_Manager_export_<session>_<time>/` folder contains a shared `manifest.json`. Each chat has `messages.html` for the browser and `messages.jsonl` with one record per message. Attachments go into `media/`. Existing `TG_Deleter_export_*` archives stay in place.
-
-| Chat messages | Members |
-|---|---|
-| ![Search and date range in a chat](docs/img/messages.png) | ![Shared chats and available actions](docs/img/members.png) |
-| **Export** | **Confirmation** |
-| ![Selected chats, attachment types and export progress](docs/img/export.png) | ![Confirming an action in multiple chats](docs/img/confirm.png) |
-
-The screenshots use fictional accounts and chats. This is a beta. The new scan has been tested with a simulated Telegram client. Verification with a live account is still pending.
 
 ## Deleting messages
 
@@ -107,13 +113,13 @@ cd tg-chat-manager
 
 `run.bat` creates `venv\`, installs dependencies and opens the window. Build with `.\build.ps1`. With the build dependencies installed, `python build_exe.py --preview` puts both copies in `dist/ui-preview/` without replacing the executables in the project root.
 
-The build produces `TGChatManager.exe` and a copy named `TGDeleter.exe` for existing shortcuts. To update, quit via “Выход” (Exit) and make a secure backup of the application folder. Extract the entire ZIP into that folder, replacing the program files. Run only one of them. Settings, sessions and the `tg_deleter.log` file stay there.
-
 After `python -m pip install .`, the `tg-chat-manager` package provides the `tg-chat-manager` command. The old `tg-deleter` command accepts the same arguments.
 
 [Guide](docs/GUIDE.en.md) · [Terminal and Docker for one chat](docs/GUIDE.en.md#terminal-and-docker)
 
 ## Checks
+
+[![Tests](https://github.com/therudywolf/tg-chat-manager/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/therudywolf/tg-chat-manager/actions/workflows/tests.yml) [![Secret scan](https://github.com/therudywolf/tg-chat-manager/actions/workflows/gitleaks.yml/badge.svg?branch=main)](https://github.com/therudywolf/tg-chat-manager/actions/workflows/gitleaks.yml)
 
 ```bash
 python -m pip install -r requirements-test.txt
@@ -121,7 +127,7 @@ python -m ruff check .
 python -m pytest -q
 ```
 
-The [CI workflow](.github/workflows/tests.yml) defines Linux checks on Python 3.10 and 3.13 and a Windows build and checks on Python 3.12.10. [Local checks](docs/STATUS.md) · [Changelog](CHANGELOG.md)
+The [CI workflow](.github/workflows/tests.yml) defines Linux checks on Python 3.10 and 3.13 and a Windows build and checks on Python 3.12.10. [Release checks](docs/STATUS.md) · [Changelog](CHANGELOG.md)
 
 ## Licence
 

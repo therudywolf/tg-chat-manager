@@ -16,8 +16,18 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 GUI_SESSION = "test_session"
 
 
+@pytest.fixture(scope="session")
+def isolated_telegram_env():
+    # Изолируем и дочерние процессы. После сессии окружение вызывающего кода возвращается.
+    with pytest.MonkeyPatch.context() as env:
+        env.setenv("PYTHONDOTENV_DISABLED", "1")
+        for name in ("API_ID", "API_HASH", "CHAT_ID_CLI", "SCAN_LIMIT", "DELAY_SEC", "SCAN_DELAY_BETWEEN_CHATS"):
+            env.delenv(name, raising=False)
+        yield
+
+
 @pytest.fixture(autouse=True, scope="session")
-def isolated_project_root(tmp_path_factory):
+def isolated_project_root(tmp_path_factory, isolated_telegram_env):
     """
     Никаких конфигов, сессий и кэшей в репозитории.
 

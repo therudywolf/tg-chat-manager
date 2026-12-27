@@ -1,0 +1,44 @@
+name: Ошибка / Bug report
+description: Опишите сбой на вымышленных данных. Use fictional examples only.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Это публичная страница.** Не прикладывайте журналы, ключи, настройки, сессии, экспорты и снимки реальных чатов.
+        **This page is public.** Leave out logs, credentials, settings, sessions, exports and real chat screenshots.
+        [Сообщить об уязвимости приватно / Report a vulnerability privately](https://github.com/therudywolf/tg-chat-manager/security/advisories/new)
+  - type: input
+    id: version
+    attributes:
+      label: Версия и система / Version and OS
+      placeholder: 0.9.0-beta.4, Windows 11 x64
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Где произошла ошибка / Affected area
+      options:
+        - Вход и аккаунты / Sign-in and accounts
+        - Поиск и сканирование / Search and scan
+        - Удаление / Deletion
+        - Экспорт / Export
+        - Участники / Members
+        - Интерфейс / Interface
+        - Терминал или сборка / CLI or build
+        - Другое / Other
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Как воспроизвести / Steps to reproduce
+      description: Используйте условные чаты и имена. Use invented chats and names.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Ожидаемый и фактический результат / Expected and actual result
+    validations:
+      required: true

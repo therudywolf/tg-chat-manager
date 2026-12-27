@@ -5,6 +5,17 @@ All notable changes to TG Chat Manager (formerly TG Deleter) are documented in t
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Repository — 2026-12-27
+- Linked the Windows beta.4 ZIP and checksum instructions from both READMEs. Updated the
+  project preview, release checks, contribution guide and private security reporting route.
+- Added a public bug form with synthetic examples and a pull request checklist.
+- Blocked ignored files in the Git index, limited the Docker build context and isolated the
+  test environment from Telegram credentials. EXE checks now omit match contents from logs.
+- Withdrew the beta.1 executable and its checksum because the build included local paths.
+  Its source tag remains available. The beta.4 download and SHA-256 are unchanged.
+
 ## [0.9.0-beta.4] — 2026-12-27
 
 ### Changed

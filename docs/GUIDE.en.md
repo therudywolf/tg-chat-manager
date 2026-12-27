@@ -4,6 +4,20 @@
 
 TG Chat Manager 0.9.0-beta.4 · [Download and first sign-in](../README.en.md#first-sign-in)
 
+## Verify the ZIP
+
+Download the [Windows ZIP](https://github.com/therudywolf/tg-chat-manager/releases/download/v0.9.0-beta.4/TGChatManager-0.9.0-beta.4-windows-x64.zip) and [SHA-256 file](https://github.com/therudywolf/tg-chat-manager/releases/download/v0.9.0-beta.4/TGChatManager-0.9.0-beta.4-windows-x64.zip.sha256) to the same folder. Open PowerShell in that folder.
+
+```powershell
+$zip = 'TGChatManager-0.9.0-beta.4-windows-x64.zip'
+$expected = (Get-Content -LiteralPath "$zip.sha256" -Raw).Split(' ')[0]
+$actual = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
+if ($actual -ne $expected) { throw 'SHA-256 mismatch' }
+$actual
+```
+
+The expected SHA-256 for the ZIP is `889891cc15a7a10057d05763c7d91c4ca77f4b894dfbbd2b95ad953ccd9d9a89`. Do not run the program if the hashes differ. The executables are unsigned. The checksum verifies file integrity. See the [release notes](https://github.com/therudywolf/tg-chat-manager/releases/tag/v0.9.0-beta.4) for the update procedure and Windows terms.
+
 ## Accounts
 
 Several Pyrogram sessions in one window, switched from the sidebar. Each account has its own profile, scan cache and ban journal. Login is phone, code, then the 2FA password if one is set.

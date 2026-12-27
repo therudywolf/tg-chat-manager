@@ -1,15 +1,14 @@
 # Secrets and local configuration: never in git.
 # api_id/api_hash live in api_config.json; sessions give full access to an account.
-api_config.json
-config.json
+# Chat and message exports can be saved under any filename.
+*.[jJ][sS][oO][nN]
+*.[jJ][sS][oO][nN][lL]
+*.[cC][sS][vV]
+!/api_config.example.json
 .config-*.tmp
-accounts.json
-current_account.json
-accounts_profiles.json
 .env
 .env.*
 !.env.example
-credentials*.json
 secrets.*
 *.pem
 *.key
@@ -24,17 +23,13 @@ id_ed25519*
 *.session-journal
 *.session-wal
 *.session-shm
-*.session.bak
+*.session.*
 *.sqlite
 *.sqlite3
 *.db
 
 # Data the app writes next to itself: caches, window state, ban/invite journals, avatars
-scan_cache.json
-scan_cache_*.json
-window_state.json
 window_state.json.tmp
-member_actions_*.jsonl
 temp/
 
 # Logs (DEBUG level: chat titles, ids, own username, local paths). Rotated copies end in .1, .2, .3
@@ -48,9 +43,7 @@ gui_*.txt
 exports/
 TG_Chat_Manager_export_*/
 TG_Deleter_export_*/
-messages.jsonl
 messages.html
-manifest.json
 
 # Build artifacts
 build/

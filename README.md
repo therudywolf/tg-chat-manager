@@ -1,29 +1,43 @@
 # TG Chat Manager
 
-**Русский** · [English](README.en.md) · [Вход](#первый-вход) · [Поиск и экспорт](#поиск-просмотр-и-экспорт) · [Авторство](#лицензия)
+**Русский** · [English](README.en.md) · [Руководство](docs/GUIDE.md) · [Что изменилось](CHANGELOG.md) · [Безопасность](SECURITY.md)
 
 <p align="center">
-  <img src="docs/readme/cover.ru.webp" width="720" alt="TG Chat Manager · выбор сообщений и экспорт переписки">
+  <img src="docs/readme/cover.ru.webp" width="720" alt="Выбранная переписка становится файлом экспорта">
 </p>
 
-[![Релиз](https://img.shields.io/github/v/release/therudywolf/tg-chat-manager?include_prereleases&label=%D1%80%D0%B5%D0%BB%D0%B8%D0%B7)](https://github.com/therudywolf/tg-chat-manager/releases/tag/v0.9.0-beta.4)
-[![Тесты](https://github.com/therudywolf/tg-chat-manager/actions/workflows/tests.yml/badge.svg)](https://github.com/therudywolf/tg-chat-manager/actions/workflows/tests.yml)
-[![Лицензия: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/%D0%BB%D0%B8%D1%86%D0%B5%D0%BD%D0%B7%D0%B8%D1%8F-PolyForm%20NC%201.0.0-orange)](LICENSE)
-![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4)
+Найдите свои сообщения в Telegram, проверьте выбор и сохраните переписку с вложениями. В том же окне можно переключать аккаунты и управлять участниками групп.
 
-TG Chat Manager помогает найти и удалить свои сообщения в Telegram, управлять участниками и сохранить переписку с вложениями на диск. Программа работает с несколькими аккаунтами в Windows 10 и 11. Интерфейс на русском языке.
+**[Скачать для Windows x64](https://github.com/therudywolf/tg-chat-manager/releases/download/v0.9.0-beta.4/TGChatManager-0.9.0-beta.4-windows-x64.zip)** · [0.9.0-beta.4](https://github.com/therudywolf/tg-chat-manager/releases/tag/v0.9.0-beta.4) · [Как проверить ZIP](docs/STATUS.md#проверка-архива)
+
+Windows 10 и 11 · Интерфейс на русском · Без установки
+
+[Первый вход](#первый-вход) · [Поиск и экспорт](#поиск-просмотр-и-экспорт) · [Удаление](#удаление-сообщений) · [Участники](#участники-и-ограничения) · [Сборка](#запуск-из-исходников)
+
+<details>
+<summary>Открыть снимки интерфейса на вымышленных данных</summary>
+
+На снимках вымышленные аккаунты и чаты. Поиск проверен на имитации Telegram. Результаты для реального аккаунта могут отличаться.
 
 ![Чаты, в которых найдены ваши сообщения](docs/img/main.png)
 
 [Светлая тема](docs/img/main-light.png) · [Настройки](docs/img/preferences.png) · [Проверка удаления](docs/img/actions.png)
 
+| Сообщения чата | Участники |
+|---|---|
+| ![Поиск и период в открытом чате](docs/img/messages.png) | ![Общие чаты и доступные действия](docs/img/members.png) |
+| **Экспорт** | **Подтверждение** |
+| ![Выбранные чаты, типы вложений и ход экспорта](docs/img/export.png) | ![Подтверждение операции в нескольких чатах](docs/img/confirm.png) |
+
+</details>
+
 ## Первый вход
 
-**[Скачать TG Chat Manager 0.9.0-beta.4 для Windows 10 и 11 (x64)](https://github.com/therudywolf/tg-chat-manager/releases/download/v0.9.0-beta.4/TGChatManager-0.9.0-beta.4-windows-x64.zip)** · [Условия использования и SHA-256](https://github.com/therudywolf/tg-chat-manager/releases/tag/v0.9.0-beta.4)
-
 1. Сверьте SHA-256 архива с данными выпуска. Распакуйте ZIP в личную папку с правом записи. Ознакомьтесь с [условиями сборки](docs/licenses/WINDOWS.txt). Если вы согласны, запустите `TGChatManager.exe`. Установщик не нужен. EXE без цифровой подписи, поэтому Windows может показать предупреждение.
-2. Создайте приложение на [my.telegram.org/apps](https://my.telegram.org/apps). Запустите программу, введите свои `api_id` и `api_hash` при первоначальной настройке или в «Настройках» и нажмите «Сохранить».
+2. Создайте приложение на [my.telegram.org/apps](https://my.telegram.org/apps). Введите свои `api_id` и `api_hash` при первоначальной настройке или в «Настройках» и нажмите «Сохранить».
 3. В боковой панели добавьте аккаунт. Введите телефон, код входа и пароль двухэтапной проверки, если она включена.
+
+**Переход с TG Deleter.** Закройте старую программу через «Выход» и сохраните защищённую резервную копию её папки. Распакуйте весь комплект в ту же папку, заменив файлы программы. Прежние настройки и сессии останутся на месте. Для старых ярлыков в ZIP есть копия `TGDeleter.exe`. Запускайте только один EXE.
 
 **Берегите папку программы.** Рядом с EXE хранятся `api_config.json` с ключами в открытом виде, сессии и журнал. Файл `.session` даёт доступ к аккаунту. При утечке завершите эту сессию в Telegram через «Настройки» → «Устройства». [Какие файлы хранить в тайне](SECURITY.md).
 
@@ -44,14 +58,6 @@ TG Chat Manager помогает найти и удалить свои сооб�
 В разделе «Экспорт» выберите чаты и при необходимости включите «Скачивать вложения». Проверьте лимит на чат в настройках (`export_message_limit`, пусто - вся доступная история). Нажмите «Экспортировать выбранные». Программа читает доступную историю **всех авторов** без предварительного скана. На экспорт не влияют результаты скана, поиск по тексту и даты удаления.
 
 В новой папке `TG_Chat_Manager_export_<сессия>_<время>/` откройте общий `manifest.json`. В каждом чате есть `messages.html` для браузера и `messages.jsonl` для обработки по одной записи на сообщение. Вложения сохраняются в `media/`. Старые архивы `TG_Deleter_export_*` остаются на месте.
-
-| Сообщения чата | Участники |
-|---|---|
-| ![Поиск и период в открытом чате](docs/img/messages.png) | ![Общие чаты и доступные действия](docs/img/members.png) |
-| **Экспорт** | **Подтверждение** |
-| ![Выбранные чаты, типы вложений и ход экспорта](docs/img/export.png) | ![Подтверждение операции в нескольких чатах](docs/img/confirm.png) |
-
-На снимках вымышленные аккаунты и чаты. Это бета-версия. Новый поиск проверяли на имитации Telegram, работу с живым аккаунтом пока не подтвердили.
 
 ## Удаление сообщений
 
@@ -107,13 +113,13 @@ cd tg-chat-manager
 
 `run.bat` создаёт `venv\`, устанавливает зависимости и открывает окно. Для сборки запустите `.\build.ps1`. Если уже установлены зависимости сборки, команда `python build_exe.py --preview` создаёт обе копии в `dist/ui-preview/`, не заменяя EXE в корне.
 
-Сборка создаёт `TGChatManager.exe` и его копию `TGDeleter.exe` для старых ярлыков. Для обновления выберите «Выход» и сделайте защищённую резервную копию папки программы. Распакуйте весь комплект в прежнюю папку, заменив файлы программы. Запускайте только один из них. Настройки, сессии и журнал `tg_deleter.log` остаются там же.
-
 После `python -m pip install .` пакет `tg-chat-manager` предоставляет команду `tg-chat-manager`. Прежняя команда `tg-deleter` принимает те же аргументы.
 
 [Руководство](docs/GUIDE.md) · [Терминал и Docker для одного чата](docs/GUIDE.md#терминал-и-docker)
 
 ## Проверки
+
+[![Tests](https://github.com/therudywolf/tg-chat-manager/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/therudywolf/tg-chat-manager/actions/workflows/tests.yml) [![Secret scan](https://github.com/therudywolf/tg-chat-manager/actions/workflows/gitleaks.yml/badge.svg?branch=main)](https://github.com/therudywolf/tg-chat-manager/actions/workflows/gitleaks.yml)
 
 ```bash
 python -m pip install -r requirements-test.txt
@@ -121,7 +127,7 @@ python -m ruff check .
 python -m pytest -q
 ```
 
-[CI](.github/workflows/tests.yml) настроен на Linux с Python 3.10 и 3.13 и на Windows с Python 3.12.10. На Windows предусмотрена сборка и проверка обоих EXE. [Локальные проверки](docs/STATUS.md) · [История изменений](CHANGELOG.md)
+[CI](.github/workflows/tests.yml) настроен на Linux с Python 3.10 и 3.13 и на Windows с Python 3.12.10. На Windows предусмотрена сборка и проверка обоих EXE. [Проверки выпуска](docs/STATUS.md) · [История изменений](CHANGELOG.md)
 
 ## Лицензия
 
