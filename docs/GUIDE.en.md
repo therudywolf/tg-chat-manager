@@ -2,7 +2,7 @@
 
 [Русский](GUIDE.md) · **English**
 
-How each mode of TG Deleter works. The short version and the download link: [README](../README.en.md).
+TG Chat Manager 0.9.0-beta.4 · [Download and first sign-in](../README.en.md#first-sign-in)
 
 ## Accounts
 
@@ -10,40 +10,72 @@ Several Pyrogram sessions in one window, switched from the sidebar. Each account
 
 ## Scan
 
-Lists the chats (groups, channels, private) where you wrote something.
+The scan covers current dialogs of the selected types. In groups and private chats, Telegram searches by sender. **An empty result ends the general scan for that chat** without a history check. For broadcast channels or when search is unavailable, the app reads history from newest to oldest.
 
-- In groups and private chats Telegram itself picks out your messages (a search filtered by sender). A message is found however deep in the history it lies, under any number of other people's messages, and a chat where you wrote nothing costs one request.
-- By default the newest 10 of your messages per chat are kept; the other options are 50 and all.
-- Posts in broadcast channels have no sender, so channels are read from the history, newest first.
-- Only chats in your dialog list are scanned. A group you left is not there: join it again to clean it.
-- A scan result can be saved as CSV or JSON.
+- At N = 10 (default) or 50, the scan keeps up to N of your messages per chat. When reading history, it checks at most the latest `max(100, 15*N)` messages **from all senders** - 150 or 750 respectively. Older messages can be missed.
+- “Без ограничения” (Unlimited) removes N. If set, `scan_limit` in Settings still caps the number of search results or history entries read per chat. Leave it blank to remove that cap.
+
+For example, at N = 10 a channel post with 150 newer messages falls outside the history window. Sender search in a group can still find a message that far back. An empty scan does not prove that you never posted.
+
+**Single-chat CLI scan.** If search is unavailable or no messages pass the authorship check, the CLI also reads history. Here `scan_limit` applies separately to search results and to history entries.
+
+Open “Параметры” (Scan options) to set the chat types and depth. Search the loaded results by name or exact chat ID with `Ctrl+F`. Press Enter to open the first match, or use the arrow in a row. Checkboxes select chats for batch actions. “Отмеченные” (Checked) shows the whole selection across filters. “Снять все” (Clear all) also clears hidden selections.
+
+On the Chats screen, CSV saves chat names, IDs, types and counts. **JSON includes message previews for all loaded chats, even hidden ones.** In an open chat, CSV and JSON both save the entire loaded scan for that chat, regardless of search or checkboxes.
+
+In an open chat, search checks previews (the first 50 characters of text or caption). Scroll through all matches. Changing the query clears message checkboxes. In Chats and Messages, selecting visible items includes rows whose center is on screen. Export and Members use pages of 40 rows for long lists.
 
 ## Delete
 
-Four ways: selected messages, everything in the open chat, everything in all other scanned chats (the open one stays), or a no-scan run.
+**Deleted messages cannot be restored.** Stopping leaves completed actions in place. Check the account and chats before confirming. If you need a readable copy, export it first and open it to verify the contents.
 
-- No-scan takes your messages from Telegram 100 at a time and deletes them in batches of 100. A stopped run continues when you start it again.
-- You can filter by text and by a `YYYY-MM-DD` date range.
-- Deleting from a scan goes in batches of up to 100 messages per request. Before each batch the program fetches those messages again and drops any that are not provably yours. No-scan checks the author of every message in the search result.
+In a chat, choose “Другие действия” (More actions), pick one of the first four modes below, then choose “Проверить удаление” (Review deletion). Review the scope before confirming. The last action appears on the Chats screen when you check at least one chat.
+
+| Button | Which of your messages it affects |
+|---|---|
+| Удалить выбранные (Delete selected) | Only checked messages in the open chat that fall within the date range. |
+| Удалить всё здесь (Delete all here) | All loaded scan results in the open chat within the date range, including rows hidden by text search or outside the current view. |
+| Удалить кроме этого (Delete except here) | All loaded scan results in every other chat, even unchecked or filtered-out chats. The open chat stays intact. |
+| Без скана (Without scan) | All your accessible messages in the open chat, including those outside the scan. |
+| Удалить в выбранных чатах (Delete in selected chats) | The same no-scan operation in **every checked chat**, even those hidden by filters. “Снять с видимых” (Clear visible) keeps hidden selections. Check rows marked `[скрыт]` (hidden) before confirming. |
+
+Dates (`YYYY-MM-DD`) include both endpoints and apply only to the first two buttons. Blank fields leave the range open. When deleting scan results, the app rechecks authorship before each batch.
+
+The last two buttons delete as they search, without a preview list. Text, dates, message checkboxes and N do not limit deletion. If search is unavailable or **the first page is empty**, the app checks history. Only this history check uses `scan_limit`.
+
+Scan-based deletion fetches up to 100 messages at a time and skips those it cannot verify as yours. “Удалить кроме этого” (Delete except here) takes a snapshot of chats and messages before asking for confirmation. Later results from a running scan are excluded.
+
+After a deletion request, the app checks each message ID again. Only confirmed removals disappear from the list and cache. Incomplete responses leave unverified messages in place. Stopping cannot recall a request that was already sent. Run a fresh scan to check what remains, keeping the scan limits in mind.
+
+## Results and screen privacy
+
+“Результаты и журнал” (Results and log) keeps up to 50 operation summaries in memory for the current profile. It separates successful, skipped, failed and unverified items. Only one operation can run at a time. Press `Esc` to request a stop, then wait for the outcome.
+
+Use “Приватность” (Privacy) or `Ctrl+Shift+P` before sharing your screen. It hides names, IDs, avatars, phone numbers, previews and the log. Finish or stop the active operation before switching. Turn privacy off to start new actions. Privacy mode does not encrypt existing logs, settings, exports or session files.
+
+On exit, the app saves filters, search text, sort order, scroll positions and the open chat to `window_state.json` per account. It reopens a chat only when it is still in that profile’s cache. Deletion selections are never restored.
 
 ## Members
 
-Find a person by `@username`, numeric ID, `+phone` or `t.me` link, then:
+Find a person by `@username`, numeric ID, `+phone` or a `t.me` link. Quick search asks Telegram for shared chats. Full search also checks accessible dialogs. If you lack removal rights, you can look up admins who have them.
 
-- remove them from the chats you share, with or without a ban. Quick search asks Telegram for the common chats and pages through all of them; the full search also walks every dialog;
-- for chats where you lack the rights, list the admins who have them; one click opens a DM with each;
-- undo the bans you set, from a per-account journal (`member_actions_<session>.jsonl`);
-- add them to the groups and channels you tick.
+In “Участники” (Members), chats where you can remove the person are preselected for removal. **Banning is on by default.** Check the person, chat list and mode. In supergroups and channels, removal without a ban requires a second step to lift the ban. An error or interruption can leave it in place. Check each chat’s result.
 
-Every run shows the affected chats first. A ban, or more than 5 chats, needs a tick in the confirmation. Failed chats can be retried on their own. The program waits at least 0.5 s between removals and 1 s between invites.
+“Снять бан” (Unban) uses the current account’s journal. Lifting a ban does not bring the person back. Inviting them to selected groups and channels is a separate action. The journal (`member_actions_<session>.jsonl`) may differ from Telegram’s current state. Privacy settings can block invitations, and bulk invites can lead to account restrictions.
+
+A ban, removal from more than 5 chats or invitations to more than 5 chats require an extra checkbox. You can retry failed chats separately. The app waits at least 0.5 s between removals and 1 s between invites.
 
 ## Export
 
-Selected chats are written to disk as they are read, so a large chat never has to fit in memory. Each run makes a `TG_Deleter_export_<session>_<time>/` folder with one `manifest.json` and, per chat, `messages.jsonl`, `messages.html` (newest first) and `media/`. Media is optional, by kind: photos, videos, files, audio and voice, stickers and GIF, other. 1 to 6 chats run in parallel (default 2).
+“Экспорт” (Export) reads accessible history **from all senders** without a prior scan. Scan results, text search and deletion dates do not restrict it. Check the selected chats, attachments and separate per-chat limit in Settings (`export_message_limit`, blank for all available history).
+
+Each new `TG_Chat_Manager_export_<session>_<time>/` folder contains a shared `manifest.json`. Each chat has `messages.html` for the browser and `messages.jsonl` with one record per message. Attachments go into `media/`. Existing `TG_Deleter_export_*` archives stay in place.
+
+Select chats and attachment types, then press “Экспортировать выбранные” (Export selected). The app writes messages as it reads them, newest first. It processes 1 to 6 chats in parallel (default 2).
 
 ## Control and tray
 
-Pause and Stop work in every long run; FloodWait waits are shown in the status bar. `Ctrl+S` starts a scan, `Esc` stops, `F5` refreshes the cache. Theme: Dark, Light or System.
+Use `Ctrl+1` through `Ctrl+4` for Chats, Export, Members and Settings. On Chats, `Ctrl+S` starts a scan and `F5` reloads the cache. Use `Ctrl+F` to focus the current search. During an operation, `Esc` requests a stop, including from the log. Otherwise it closes the deletion panel or returns to the previous screen. The “Аккаунт и кэш” (Account and cache) menu manages local profiles. Removing a profile from the list keeps its session file.
 
 The close button hides the window to the system tray and keeps the worker connected. «Выход» in the tray menu or in the sidebar quits. Without a tray backend, the close button quits.
 
@@ -58,9 +90,11 @@ pip install -r requirements.txt
 python script.py
 ```
 
-Optional, faster Telegram crypto: `pip install TgCrypto`.
+`TgCrypto is missing!` refers to an optional Pyrogram speedup. The standard build uses `pyaes`. `--version` and `--help` run without loading Pyrogram.
 
-The terminal mode handles one chat: scan, delete by ID, delete all, delete without a scan.
+After `python -m pip install .`, the `tg-chat-manager` package provides the `tg-chat-manager` command. The old `tg-deleter` command accepts the same arguments.
+
+The CLI handles one chat at a time. Use `login` to sign in and `cli` to scan or delete messages. The following examples run directly from source.
 
 ```bash
 python script.py login my_account            # phone and code in the terminal
@@ -70,9 +104,9 @@ python script.py cli --chat-id -1001234567890
 The CLI reads `api_config.json`; create it first: `cp api_config.example.json api_config.json` and fill in `api_id` and `api_hash`. The same two commands run in Docker (CLI only). The image holds code and dependencies, no data; the repository folder is mounted over `/app`, so `api_config.json` and the sessions survive between runs:
 
 ```bash
-docker build -t tg-deleter .
-docker run -it -v "$(pwd):/app" tg-deleter login my_account
-docker run -it -v "$(pwd):/app" tg-deleter cli --chat-id -1001234567890
+docker build -t tg-chat-manager .
+docker run -it -v "$(pwd):/app" tg-chat-manager login my_account
+docker run -it -v "$(pwd):/app" tg-chat-manager cli --chat-id -1001234567890
 ```
 
 Written and used on Windows. The test suite also passes on Linux (Ubuntu in CI, a Debian container under xvfb); nothing else was tried by hand there.
@@ -83,7 +117,9 @@ Written and used on Windows. The test suite also passes on Linux (Ubuntu in CI, 
 .\build.ps1
 ```
 
-Creates `venv\`, installs the requirements and PyInstaller, and writes a single windowed `TGDeleter.exe` (about 24 MB, icon and tray included) to the project root. It keeps its config, sessions and log in its own folder: put it somewhere you can write, not in `Program Files`.
+After building, run `python tools/release_notices.py --output dist/notices` with the same Python 3.12.10 environment and the build and test dependencies installed. The tool checks both executable names and the Python runtime. Include `THIRD_PARTY_LICENSES.txt` and `REBUILD.zip` alongside the executables, `LICENSE`, `NOTICE` and the [component notices](../THIRD_PARTY_NOTICES.md).
+
+The build produces `TGChatManager.exe` and a copy named `TGDeleter.exe` for existing shortcuts. To update, quit the app via “Выход” (Exit) and put both files in the same writable folder as before. Run only one of them. Settings, sessions and the `tg_deleter.log` file stay there.
 
 After the build, `tools/check_exe.py` unpacks the `.exe` and looks inside for paths of this machine: the home folder, the project folder, stray `.pyc` files. The build fails if it finds any. To look for your own list of words that must not be in a release: `venv\Scripts\python tools\check_exe.py --words words.txt`.
 
@@ -112,12 +148,12 @@ run.bat            Windows launcher
 ```
 
 ```bash
-pip install -e ".[dev]"
+pip install -r requirements-test.txt
 ruff check .
 pytest
 python -m tests.bench_big_history     # before/after of the scan on a fake Telegram
 ```
 
-GUI tests share one Tk window and skip themselves without `customtkinter` or a display. The suite writes nothing into the working tree. [The workflow](../.github/workflows/tests.yml) runs `ruff` and `pytest` on Python 3.10 and 3.13 under `xvfb-run`; a second workflow runs `gitleaks` on pushes to `main` and on pull requests.
+[CI](../.github/workflows/tests.yml) defines Linux tests on Python 3.10 and 3.13 under Xvfb and Windows checks on 3.12.10, including both EXEs. Use `requirements-test.txt` for tests and `requirements-build.txt` for Windows builds. Run `python tools/check_layout.py` on Windows for an offline layout check. The separate workflow runs Gitleaks.
 
-The benchmark counts requests exactly and models the time at 0.35 s per request; it is not a measurement of the real Telegram. On 12 chats, four of them with 10,000 messages and 3 old messages of yours, the default scan finds 12 chats in 11 s (the old history walk: 6 chats in 33 s). With unlimited depth it takes 24 requests instead of 474. Deleting 1,000 messages in a 10,000-message chat with the no-scan mode takes 21 requests instead of 1,100. The search filter itself has not yet been run against a live account.
+With 12 synthetic dialogs, a scan at depth 10 found 82 messages. Unlimited search and history traversal both found 142 messages in 24 and 474 requests respectively. Deleting 1,000 of the account’s messages from a 10,000-message chat used 11 searches, 10 deletion calls and 10 verification calls. No live Telegram timings were measured.

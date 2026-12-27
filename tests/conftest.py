@@ -1,7 +1,8 @@
 
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-# TG Deleter - Desktop utility for managing Telegram messages
+# TG Chat Manager - Telegram messages, members and exports
 # Required Notice: Copyright (c) 2026 Rudy Wolf (https://github.com/therudywolf)
+# Required Notice: Original project: https://github.com/therudywolf/tg-chat-manager
 # Licensed under the PolyForm Noncommercial License 1.0.0; see the LICENSE file.
 
 """Общие фикстуры: изоляция от рабочей папки и одно окно Tk на прогон."""
@@ -26,7 +27,7 @@ def isolated_project_root(tmp_path_factory):
     """
     import core
 
-    workdir = str(tmp_path_factory.mktemp("tg_deleter_home"))
+    workdir = str(tmp_path_factory.mktemp("tg_chat_manager_home"))
     original = core.get_project_root
     core.get_project_root = lambda: workdir
     core._api_config_cache = None
@@ -127,6 +128,8 @@ def gui_app(isolated_project_root):
         uiapp.messagebox = saved["box_app"]
         members_frame.messagebox = saved["box_frame"]
         members_frame.confirm_action = saved["confirm"]
+        if os.environ.get("TG_REQUIRE_GUI_TESTS") == "1" or "display" not in str(exc).lower():
+            raise
         pytest.skip("Нет доступного дисплея для Tk: %s" % exc)
     application.box = box
     application.confirm = confirm

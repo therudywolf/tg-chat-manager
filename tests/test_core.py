@@ -1,7 +1,8 @@
 
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-# TG Deleter - Desktop utility for managing Telegram messages
+# TG Chat Manager - Telegram messages, members and exports
 # Required Notice: Copyright (c) 2026 Rudy Wolf (https://github.com/therudywolf)
+# Required Notice: Original project: https://github.com/therudywolf/tg-chat-manager
 # Licensed under the PolyForm Noncommercial License 1.0.0; see the LICENSE file.
 
 """Unit tests for core.py pure functions."""
@@ -641,7 +642,10 @@ class TestOwnershipSafety:
                 self.deleted = []
 
             async def get_messages(self, cid, message_ids):
-                return [FakeMsg(message_ids[0], 1), FakeMsg(message_ids[1], 2)]
+                data = [FakeMsg(mid, 1 if mid == 10 else 2) for mid in message_ids]
+                for message in data:
+                    message.empty = message.id in self.deleted
+                return data
 
             async def delete_messages(self, cid, message_ids):
                 self.deleted.extend(message_ids if isinstance(message_ids, list) else [message_ids])

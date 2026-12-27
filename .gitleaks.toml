@@ -1,4 +1,4 @@
-title = "tg-deleter gitleaks"
+title = "tg-chat-manager gitleaks"
 
 # Default ruleset plus two rules for what this app actually handles.
 # No allowlist on purpose: nothing in the repo is expected to look like a secret.

@@ -1,7 +1,8 @@
 
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-# TG Deleter - Desktop utility for managing Telegram messages
+# TG Chat Manager - Telegram messages, members and exports
 # Required Notice: Copyright (c) 2026 Rudy Wolf (https://github.com/therudywolf)
+# Required Notice: Original project: https://github.com/therudywolf/tg-chat-manager
 # Licensed under the PolyForm Noncommercial License 1.0.0; see the LICENSE file.
 
 """
@@ -28,7 +29,7 @@ except Exception:  # pragma: no cover - optional dependency / headless env
 class TrayIcon:
     """A minimal system-tray icon: «Открыть» (default) and «Выход»."""
 
-    def __init__(self, icon_path, on_show, on_quit, title="TG Deleter"):
+    def __init__(self, icon_path, on_show, on_quit, title="TG Chat Manager"):
         self._on_show = on_show
         self._on_quit = on_quit
         self._title = title

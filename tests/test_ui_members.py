@@ -1,7 +1,8 @@
 
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-# TG Deleter - Desktop utility for managing Telegram messages
+# TG Chat Manager - Telegram messages, members and exports
 # Required Notice: Copyright (c) 2026 Rudy Wolf (https://github.com/therudywolf)
+# Required Notice: Original project: https://github.com/therudywolf/tg-chat-manager
 # Licensed under the PolyForm Noncommercial License 1.0.0; see the LICENSE file.
 
 """
@@ -812,3 +813,18 @@ class TestRetryFailed:
         assert frame._failed == []
         assert frame._last_action is None
         assert not self._packed(frame)
+
+
+def test_pending_unban_never_repeats_kick(frame):
+    from core import MemberActionResult
+
+    frame.set_user(TARGET)
+    frame.finish_find_chats([make_chat(-1001, "Чат")], stopped=False)
+    frame._last_action = ("remove", False)
+    frame.finish_action("remove", [
+        MemberActionResult(-1001, "Чат", False, "Не снят бан", unban_pending=True)
+    ], stopped=True)
+    assert "Показать баны" in frame.status_label.cget("text")
+    assert not frame._failed and not frame._selected[MODE_REMOVE]
+    frame._retry_failed()
+    assert not frame.rec.remove

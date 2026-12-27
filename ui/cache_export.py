@@ -1,7 +1,8 @@
 
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-# TG Deleter - Desktop utility for managing Telegram messages
+# TG Chat Manager - Telegram messages, members and exports
 # Required Notice: Copyright (c) 2026 Rudy Wolf (https://github.com/therudywolf)
+# Required Notice: Original project: https://github.com/therudywolf/tg-chat-manager
 # Licensed under the PolyForm Noncommercial License 1.0.0; see the LICENSE file.
 
 """
@@ -138,3 +139,17 @@ def export_messages_to_json(place: Place, path: str) -> None:
     with open(path, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
     log.debug("export_messages_to_json: %s", path)
+
+
+def remove_confirmed(places, deleted_map):
+    """Исключаем только подтверждённые пары (чат, ID). Не меняем чужие списки."""
+    remaining = []
+    for place in places:
+        ids = deleted_map.get(place.chat_id)
+        if not ids:
+            remaining.append(place)
+            continue
+        place.messages = [row for row in place.messages if row[0] not in ids]
+        if place.messages:
+            remaining.append(place)
+    return remaining

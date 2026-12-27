@@ -1,7 +1,8 @@
 
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-# TG Deleter - Desktop utility for managing Telegram messages
+# TG Chat Manager - Telegram messages, members and exports
 # Required Notice: Copyright (c) 2026 Rudy Wolf (https://github.com/therudywolf)
+# Required Notice: Original project: https://github.com/therudywolf/tg-chat-manager
 # Licensed under the PolyForm Noncommercial License 1.0.0; see the LICENSE file.
 
 """
@@ -25,6 +26,8 @@ import core  # noqa: E402
 from ui.messages import (  # noqa: E402
     AdminsDoneMsg,
     ConnectionStatusMsg,
+    DeleteAllExceptDoneMsg,
+    DeleteBatchDoneMsg,
     ErrorMsg,
     ExportDialogsDoneMsg,
     MeMsg,
@@ -171,6 +174,9 @@ class FakeClient:
         self.unbanned = []
         self.added = []
         self.deleted = []
+        self.gone = set()
+        self.keep = set()
+        self.after_delete = None
         self.entered = 0
 
     async def __aenter__(self):
@@ -210,18 +216,24 @@ class FakeClient:
     def search_messages(self, chat_id, query="", offset=0, filter=None, limit=0, from_user=None):
         """Серверный фильтр «только мои»: скан групп и личек идёт через него, каналов — по истории."""
         async def gen():
-            if offset == 0:
-                yield FakeMessage(10)
-                yield FakeMessage(11)
+            remaining = [mid for mid in (10, 11) if (chat_id, mid) not in self.gone]
+            for mid in remaining[offset:]:
+                yield FakeMessage(mid)
 
         return gen()
 
     async def get_messages(self, chat_id, message_ids):
-        return [FakeMessage(mid) for mid in message_ids]
+        rows = [FakeMessage(mid) for mid in message_ids]
+        for msg in rows:
+            msg.empty = (chat_id, msg.id) in self.gone
+        return rows
 
     async def delete_messages(self, chat_id, message_ids):
         ids = message_ids if isinstance(message_ids, list) else [message_ids]
         self.deleted.extend(ids)
+        self.gone.update((chat_id, mid) for mid in ids if mid not in self.keep)
+        if self.after_delete:
+            self.after_delete()
 
     async def get_users(self, user_id):
         return FakeUser(777, "Цель", "", "target")
@@ -300,8 +312,10 @@ def worker(tmp_path, monkeypatch):
     (tmp_path / (SESSION + ".session")).write_text("", encoding="utf-8")
     client = FakeClient()
     monkeypatch.setattr(worker_module, "_PROJECT_ROOT", str(tmp_path))
-    monkeypatch.setattr(worker_module, "get_current_session", lambda: SESSION)
-    monkeypatch.setattr(worker_module, "get_accounts_list", lambda: [SESSION])
+    active = [SESSION]
+    monkeypatch.setattr(worker_module, "get_current_session", lambda: active[0])
+    monkeypatch.setattr(worker_module, "set_current_session", lambda value: active.__setitem__(0, value))
+    monkeypatch.setattr(worker_module, "get_accounts_list", lambda: [SESSION, "another"])
     monkeypatch.setattr(worker_module, "create_client", lambda name: client)
     monkeypatch.setattr(core, "get_delay_sec", lambda: 0)
     monkeypatch.setattr(core, "get_scan_delay_between_chats", lambda: 0)
@@ -438,8 +452,96 @@ class TestOtherBranches:
         msg = worker.wait_for(DeleteDoneMsg)
         assert sorted(msg.deleted_ids) == [10, 11]
         assert sorted(worker.client.deleted) == [10, 11]
+        assert msg.report["deleted_map"] == {FakeClient.SUPERGROUP: [10, 11]}
+
+    def test_no_scan_partial(self, worker):
+        from ui.messages import DeleteAllNoScanDoneMsg
+
+        worker.client.keep.add(10)
+        worker.send("delete_all_no_scan", 555)
+        done = worker.wait_for(DeleteAllNoScanDoneMsg)
+        assert done.count == 1
+        assert done.report["failed"] == 1 and done.report["deleted_map"] == {555: [11]}
+
+    def test_batch_stopped_keeps_original_selection(self, worker):
+        chat_ids = [555, FakeClient.SUPERGROUP]
+        worker.client.keep.add(10)
+        worker.client.after_delete = scan_stop_requested.set
+        worker.send("delete_in_places", chat_ids)
+        done = worker.wait_for(DeleteBatchDoneMsg)
+        assert done.stopped and done.chat_ids == chat_ids and done.total_deleted == 1
+        assert done.report == dict(core.new_delete_report(), attempted_chat_ids=[555],
+                                   deleted_map={555: [11]}, failed=1)
+
+    def test_no_requeue_after_flood_and_switch(self, worker, monkeypatch, tmp_path):
+        from pyrogram.errors import FloodWait
+        from ui.messages import DeleteDoneMsg
+
+        calls = []
+        other_client = FakeClient()
+        (tmp_path / "another.session").write_text("", encoding="utf-8")
+        current = [SESSION]
+
+        def switch(name):
+            current[0] = name
+
+        async def flooded(cid, ids, **kwargs):
+            calls.append(cid)
+            scan_stop_requested.set()
+            worker.send("switch_account", "another")
+            raise FloodWait(value=0)
+
+        monkeypatch.setattr("ui.worker.delete_message_ids", flooded)
+        monkeypatch.setattr("ui.worker.set_current_session", switch)
+        monkeypatch.setattr("ui.worker.get_current_session", lambda: current[0])
+        monkeypatch.setattr("ui.worker.create_client", lambda name: other_client)
+        worker.send("delete_here", 555, [10])
+        done = worker.wait_for(DeleteDoneMsg)
+        assert done.stopped and done.report["errors"] == 1
+        worker.wait_for(SwitchAccountDoneMsg)
+        assert worker.wait_for(MeMsg).session == "another"
+        scan_stop_requested.clear()
+        worker.send("resolve_user", "@target")
+        worker.wait_for(UserResolvedMsg)
+        assert calls == [555] and not worker.client.deleted and not other_client.deleted
+
+    def test_selected_chats_search_beyond_scan_results(self, worker, monkeypatch):
+        monkeypatch.setattr("ui.worker.get_scan_delay_between_chats", lambda: 0)
+        chat_ids = [FakeClient.SUPERGROUP, 555]
+        worker.send("delete_in_places", chat_ids)
+        done = worker.wait_for(DeleteBatchDoneMsg)
+        assert done.chat_ids == chat_ids and done.total_deleted == 4
+        assert sorted(worker.client.deleted) == [10, 10, 11, 11]
+
+    def test_delete_except_uses_only_loaded_ids(self, worker):
+        places = [core.Place(chat_id=cid, title="Чат", type_str="Группа", messages=[(10, "Тест", "")])
+                  for cid in (FakeClient.SUPERGROUP, 555)]
+        worker.send("delete_all_except", 555, places)
+        done = worker.wait_for(DeleteAllExceptDoneMsg)
+        assert done.deleted_map == {FakeClient.SUPERGROUP: [10]}
+        assert done.report["deleted_map"] == done.deleted_map
+        assert done.report["attempted_chat_ids"] == [FakeClient.SUPERGROUP]
+        assert worker.client.deleted == [10]
 
     def test_switch_account(self, worker):
         worker.send("switch_account", "another")
         msg = worker.wait_for(SwitchAccountDoneMsg)
         assert msg.session == "another"
+
+    def test_denied_switch_never_confirms_or_changes_session(self, worker, monkeypatch):
+        import ui.worker as module
+
+        def denied(name):
+            raise PermissionError("read-only")
+
+        monkeypatch.setattr(module, "set_current_session", denied)
+        worker.send("switch_account", "another")
+        assert worker.wait_for(ErrorMsg).operation == "switch_account"
+        assert not any(isinstance(msg, SwitchAccountDoneMsg) for msg in worker.seen)
+        assert module.get_current_session() == SESSION
+
+    def test_mismatched_client_cannot_delete(self, worker, monkeypatch):
+        monkeypatch.setattr("ui.worker.get_current_session", lambda: "another")
+        worker.send("delete_here", 555, [10])
+        assert worker.wait_for(ErrorMsg).operation == "delete_here"
+        assert worker.client.deleted == []

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-# TG Deleter - Desktop utility for managing Telegram messages
+# TG Chat Manager - Telegram messages, members and exports
 # Required Notice: Copyright (c) 2026 Rudy Wolf (https://github.com/therudywolf)
+# Required Notice: Original project: https://github.com/therudywolf/tg-chat-manager
 # Licensed under the PolyForm Noncommercial License 1.0.0; see the LICENSE file.
 
 """
@@ -14,10 +15,11 @@ latency секунд на запрос плюс паузы, которые ко�
 """
 import argparse
 import asyncio
-
-from pyrogram.enums import ChatType
+from unittest.mock import patch
 
 import core
+from pyrogram.enums import ChatType
+
 from tests.fake_telegram import FakeTelegram, make_history
 
 BIG = 10_000
@@ -54,12 +56,16 @@ async def run_delete(latency, use_search):
     tg = FakeTelegram(latency=latency)
     chat_id = -1001000000001
     tg.add_chat(chat_id, "Большая группа", ChatType.SUPERGROUP, make_history(BIG, own_ids=range(5, BIG + 1, 10)))
+    expected = tg.own_left(chat_id)
     install(tg)
+    report = core.new_delete_report()
+    if not use_search:
+        tg.search_messages = None
     try:
-        if use_search:
-            deleted = await core.delete_all_my_in_chat_no_scan(chat_id)
-        else:
-            deleted = await core._delete_own_via_history(tg, chat_id)
+        deleted = await core.delete_all_my_in_chat_no_scan(chat_id, report=report)
+        assert deleted == len(expected) and not tg.own_left(chat_id)
+        assert set(report["deleted_map"][chat_id]) == expected
+        assert tg.requests["get_messages"] == tg.requests["delete"]
     finally:
         core.set_app(None)
     return tg, deleted
@@ -81,15 +87,16 @@ def minutes(seconds):
 
 def row(label, tg, found):
     r = tg.requests
-    return "| %s | %s | %s | %s | %s | %s |" % (
-        label, found, r["history"], r["search"], r["delete"], minutes(tg.seconds))
+    return "| %s | %s | %s | %s | %s | %s | %s |" % (
+        label, found, r["history"], r["search"], r["delete"], r["get_messages"], minutes(tg.seconds))
 
 
 async def main(latency):
     global ORIGINAL_CAN_SEARCH
     ORIGINAL_CAN_SEARCH = core._can_search_own
     original_sleep = core._sleep_responsive
-    header = "| способ | найдено | запросов истории | запросов поиска | запросов удаления | время (модель) |\n|---|---|---|---|---|---|"
+    header = ("| способ | найдено | запросов истории | запросов поиска | запросов удаления | проверок ID "
+              "| время (модель) |\n|---|---|---|---|---|---|---|")
     print("Модель: %.2f с на запрос; 12 диалогов: 4 группы по %s сообщений (своих 3, самые старые), "
           "6 чатов по 500 (своих 20), 2 лички по 2 000 (своих 5)\n" % (latency, BIG))
     try:
@@ -103,7 +110,7 @@ async def main(latency):
             print()
         print("«Без скана»: группа на %s сообщений, 1 000 своих, равномерно" % BIG)
         print(header)
-        for use_search, label in ((False, "прежний: история и по одному"), (True, "страницы своих и пачки по 100")):
+        for use_search, label in ((False, "резерв: история и по одному"), (True, "страницы своих и пачки по 100")):
             tg, deleted = await run_delete(latency, use_search)
             print(row(label, tg, "%s удалено" % deleted))
     finally:
@@ -117,4 +124,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[1])
     parser.add_argument("--latency", type=float, default=0.35, help="модельное время одного запроса, с")
     args = parser.parse_args()
-    asyncio.run(main(args.latency))
+    # Не читать настройки владельца и не создавать api_config.json в рабочей папке.
+    with patch.object(core, '_api_config_cache', dict(core._API_DEFAULTS)):
+        asyncio.run(main(args.latency))

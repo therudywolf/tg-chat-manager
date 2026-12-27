@@ -1,4 +1,4 @@
-FROM python:3.12-slim
+FROM python:3.12.10-slim
 
 WORKDIR /app
 
@@ -7,9 +7,10 @@ RUN apt-get update && \
     rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN python -m pip install --no-cache-dir -r requirements.txt && python -m pip check
 
-COPY . .
+COPY core.py script.py gui.py VERSION LICENSE NOTICE THIRD_PARTY_NOTICES.md ./
+COPY ui/ ./ui/
 
 RUN python -m py_compile core.py && \
     python -m py_compile script.py

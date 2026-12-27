@@ -1,13 +1,21 @@
 
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-# TG Deleter - Desktop utility for managing Telegram messages
+# TG Chat Manager - Telegram messages, members and exports
 # Required Notice: Copyright (c) 2026 Rudy Wolf (https://github.com/therudywolf)
+# Required Notice: Original project: https://github.com/therudywolf/tg-chat-manager
 # Licensed under the PolyForm Noncommercial License 1.0.0; see the LICENSE file.
 
 """Logging configuration with file rotation."""
 import os
 import logging
 from logging.handlers import RotatingFileHandler
+
+from ui.privacy import is_private
+
+
+def allow_log(record):
+    """В режиме показа не отправляем чувствительные записи ни в файл, ни в консоль."""
+    return not is_private()
 
 
 def setup_file_logging(log_dir: str, level: int = logging.DEBUG):
@@ -31,6 +39,7 @@ def setup_file_logging(log_dir: str, level: int = logging.DEBUG):
     ))
     
     logger = logging.getLogger("tg_deleter")
+    logger.addFilter(allow_log)
     logger.addHandler(handler)
     
     return log_path

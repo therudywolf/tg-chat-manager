@@ -13,7 +13,7 @@ ruff check .
 pytest
 ```
 
-`ruff check .` and `pytest` must pass; the CI runs both on Python 3.10 and 3.13. GUI tests need `customtkinter` and a display and skip themselves without them.
+`ruff check .` and `pytest` must pass; CI runs both on Linux with Python 3.10 and 3.13 and on Windows with Python 3.12.10. GUI tests require `customtkinter` and a display in CI.
 
 Commits: `type(scope): summary` (conventional commits), imperative mood, one line up to 72 characters, in English.
 

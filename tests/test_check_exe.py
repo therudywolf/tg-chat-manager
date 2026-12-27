@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-# TG Deleter - Desktop utility for managing Telegram messages
+# TG Chat Manager - Telegram messages, members and exports
 # Required Notice: Copyright (c) 2026 Rudy Wolf (https://github.com/therudywolf)
+# Required Notice: Original project: https://github.com/therudywolf/tg-chat-manager
 # Licensed under the PolyForm Noncommercial License 1.0.0; see the LICENSE file.
 
 """
@@ -161,16 +162,16 @@ def test_unreadable_entries_are_listed():
     report = check_exe.inspect(archive, [HOME])
     assert report.found == {}
     assert len(report.unread) == 2
-    assert check_exe.show(report, "TGDeleter.exe", [HOME], []) == 2
+    assert check_exe.show(report, "TGChatManager.exe", [HOME], []) == 2
 
 
 def test_exit_codes(capsys):
     clean = check_exe.inspect(FakeArchive(entries={"a.bin": b"ok"}), [HOME])
-    assert check_exe.show(clean, "TGDeleter.exe", [HOME], []) == 0
+    assert check_exe.show(clean, "TGChatManager.exe", [HOME], []) == 0
     assert "Clean" in capsys.readouterr().out
 
     dirty = check_exe.inspect(FakeArchive(entries={"a.bin": b"C:\\Users\\volchok\\x"}), [HOME])
-    assert check_exe.show(dirty, "TGDeleter.exe", [HOME], []) == 1
+    assert check_exe.show(dirty, "TGChatManager.exe", [HOME], []) == 1
     out = capsys.readouterr().out
     assert "FOUND path of this machine" in out
     assert "Clean" not in out
@@ -184,8 +185,8 @@ def test_missing_file_is_exit_code_2(tmp_path, capsys):
 def test_machine_paths(monkeypatch):
     monkeypatch.setattr(check_exe.os.path, "expanduser", lambda _: HOME)
     monkeypatch.setattr(check_exe, "_short_path", lambda _: "C:\\Users\\VOLCHO~1")
-    assert check_exe.machine_paths(HOME + "\\Projects\\tg-deleter") == [HOME, "C:\\Users\\VOLCHO~1"]
-    assert check_exe.machine_paths("D:\\src\\tg-deleter\\") == [HOME, "C:\\Users\\VOLCHO~1", "D:\\src\\tg-deleter"]
+    assert check_exe.machine_paths(HOME + "\\Projects\\tg-chat-manager") == [HOME, "C:\\Users\\VOLCHO~1"]
+    assert check_exe.machine_paths("D:\\src\\tg-chat-manager\\") == [HOME, "C:\\Users\\VOLCHO~1", "D:\\src\\tg-chat-manager"]
     monkeypatch.setattr(check_exe, "_short_path", lambda _: HOME.upper())
     assert check_exe.machine_paths("C:\\") == [HOME]  # корень диска не ищем, короткое имя совпало с длинным
 
@@ -194,3 +195,9 @@ def test_read_words(tmp_path):
     path = tmp_path / "words.txt"
     path.write_text("\ufeff# комментарий\nSnowPaw\n\n  лесной_чат  \n", encoding="utf-8")
     assert check_exe.read_words(str(path)) == ["SnowPaw", "лесной_чат"]
+
+
+@pytest.mark.parametrize("name", ["ucrtbase.dll", "folder/API-MS-WIN-CORE-test.DLL", r"bin\api-ms-win-crt-test.dll"])
+def test_system_dll_is_rejected(name):
+    report = check_exe.inspect(FakeArchive({name: b"demo", "vcruntime140.dll": b"demo"}))
+    assert report.found == {"Windows system DLL": [(name, "")]}

@@ -1,36 +1,35 @@
 @echo off
+setlocal
 cd /d "%~dp0"
+if errorlevel 1 exit /b 1
 chcp 65001 >nul 2>nul
-title TG Deleter
+title TG Chat Manager
+
+set "PY=.venv\Scripts\python.exe"
+if exist "%PY%" goto :install_deps
+set "PY=venv\Scripts\python.exe"
+if exist "%PY%" goto :install_deps
 
 where python >nul 2>nul
 if errorlevel 1 goto :no_python
 
-if exist "venv\Scripts\python.exe" goto :check_deps
-
-echo [TG Deleter] Sozdayu venv...
+echo [TG Chat Manager] Sozdayu venv...
 python -m venv venv
 if errorlevel 1 goto :venv_fail
 
-:check_deps
-venv\Scripts\pip.exe show pyrogram >nul 2>nul
-if errorlevel 1 goto :install_deps
-goto :run
-
 :install_deps
-echo [TG Deleter] Ustanavlivayu zavisimosti...
-venv\Scripts\pip.exe install --no-cache-dir -r requirements.txt
+"%PY%" -m pip --disable-pip-version-check install --quiet -r requirements.txt
 if errorlevel 1 goto :deps_fail
 
 :run
 if /i "%~1"=="cli" goto :run_cli
-echo [TG Deleter] GUI...
-venv\Scripts\python.exe script.py
+echo [TG Chat Manager] GUI...
+"%PY%" script.py
 goto :check_exit
 
 :run_cli
-echo [TG Deleter] CLI...
-venv\Scripts\python.exe script.py --cli %2 %3 %4 %5
+echo [TG Chat Manager] CLI...
+"%PY%" script.py --cli %2 %3 %4 %5
 goto :check_exit
 
 :check_exit
@@ -55,8 +54,9 @@ exit /b 1
 
 :app_fail
 echo.
-echo [TG Deleter] Exit code: %errorlevel%
+echo [TG Chat Manager] Exit code: %errorlevel%
 pause
 exit /b 1
 
 :end
+exit /b 0

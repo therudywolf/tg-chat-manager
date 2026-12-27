@@ -1,9 +1,69 @@
 # Changelog
 
-All notable changes to TG Deleter are documented in this file.
+All notable changes to TG Chat Manager (formerly TG Deleter) are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.9.0-beta.4] — 2026-12-27
+
+### Changed
+- Redesigned the desktop workspace with a shared dark and light palette, original folder and sheet icons,
+  and consistent navigation. Account management is separate from the chat lists.
+- Search scanned chats by title or ID. Inspect all checked chats across filters or clear the whole selection.
+  Message search and export are separate from deletion modes, with a scope review before confirmation.
+- Reworked the first launch, login, settings, member permissions, admin list, export progress and activity log.
+  Keyboard shortcuts work within the current screen. Esc takes priority over navigation during operations.
+- Added an isolated Windows preview build target (`python build_exe.py --preview`). Existing release files stay in place.
+- Large chat and message lists now render only a window of rows. Export, member and admin lists
+  have page controls. Scan filters, sort order, scroll position and the open chat persist per profile.
+  Destructive selections are never restored.
+- Added first-run steps, a screen privacy toggle, a session results view and automatic fitting to the
+  available screen area. Deletion review separates visible, hidden and total targets. The full scope
+  of no-scan deletion remains unknown in advance.
+- Pinned dependencies and added Windows checks for both executable names to the CI configuration.
+- Windows releases now check component provenance, include notices for the exact bundled versions
+  and provide the application and LGPL library sources in a rebuild kit. System UCRT and API-set DLLs
+  are left to Windows 10 and 11.
+- The Windows ZIP includes both executable names and the rebuild kit. Quit before updating and
+  keep the previous executables to roll back. Restoring those files cannot undo message deletion.
+
+### Fixed
+- Pyrogram initializes with an explicit event loop even on a fresh interpreter, after a previous loop
+  has closed or in a worker thread. CLI commands create and close the client inside the running loop.
+  Help and version queries run without importing Telegram libraries.
+- Only an accepted operation can reset cancellation. Deletion rechecks cancellation before writes
+  and verifies each ID afterwards. Unverified items and untouched chats remain in the list and cache.
+- A failed profile write cannot confirm an account switch. Late avatar responses retain their owner.
+- If an interruption leaves a temporary ban in place, the result points to the unban journal.
+  Stopping export also stops scheduling history counts.
+
+## [0.9.0-beta.3] — 2026-12-27
+
+TG Deleter is now **TG Chat Manager**. Close the old app
+with Exit before updating. Keep the executable in the same folder to reuse settings and sessions.
+
+### Changed
+- Renamed the app and Python distribution to TG Chat Manager (`tg-chat-manager`). Kept the
+  `tg-deleter` command, the existing data paths and the log name. Windows builds produce
+  `TGChatManager.exe` and an identical `TGDeleter.exe` for existing shortcuts.
+- Windows file properties now show the product name and release version from `VERSION`.
+- New exports use `TG_Chat_Manager_export_*`. Existing archives keep their names and format.
+  Git and Docker exclude both folder names.
+- Clarified sender search and fallback limits in both README files, both guides and the Russian UI.
+  At depths 10 and 50, the fallback checks up to 150 and 750 messages from all senders, respectively.
+- Explained all five deletion actions. Confirmations list the targeted chats, including
+  checked chats hidden by filters. Deleting in selected chats can reach beyond scan results.
+
+### Fixed
+- “Delete except here” now uses the chats and message IDs shown at confirmation time.
+  A running scan cannot expand the deletion. Changing the search clears selections immediately.
+- Preserved existing profile files on startup when no account migration is needed.
+- Restored support for legacy `--cli --chat-id` and `--login` arguments.
+
+### Verified
+- 2026-12-27 01:22 MSK | Windows, Python 3.12.10, 457 tests passed on synthetic data.
+  Both executable names passed the startup check. The embedded versions and SHA-256 hashes match.
 
 ## [0.9.0-beta.2] — 2026-12-04
 

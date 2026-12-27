@@ -1,14 +1,15 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-# TG Deleter - Desktop utility for managing Telegram messages
+# TG Chat Manager - Telegram messages, members and exports
 # Required Notice: Copyright (c) 2026 Rudy Wolf (https://github.com/therudywolf)
+# Required Notice: Original project: https://github.com/therudywolf/tg-chat-manager
 # Licensed under the PolyForm Noncommercial License 1.0.0; see the LICENSE file.
 
 """
-Проверка собранного TGDeleter.exe: нет ли внутри следов машины, на которой его собрали.
+Проверка собранного TGChatManager.exe: нет ли внутри следов машины, на которой его собрали.
 
 Запуск из корня репозитория, тем же Python, которым шла сборка (нужен PyInstaller):
 
-    venv/Scripts/python tools/check_exe.py [TGDeleter.exe] [--words ФАЙЛ]
+    venv/Scripts/python tools/check_exe.py [TGChatManager.exe] [--words ФАЙЛ]
 
 Однофайловая сборка PyInstaller — это архив со сжатыми записями, поэтому поиск по сырым байтам
 .exe ничего не находит. Скрипт распаковывает каждую запись архива и каждый модуль вложенного PYZ
@@ -180,6 +181,9 @@ def inspect(archive, paths=(), words=()):
         if archive.toc[name][4] == "z":
             _inspect_pyz(archive.open_embedded_archive(name), name, scan, report)
             continue
+        leaf = name.replace(chr(92), "/").rsplit("/", 1)[-1].lower()
+        if leaf == "ucrtbase.dll" or (leaf.startswith("api-ms-win-") and leaf.endswith(".dll")):
+            report.add("Windows system DLL", name)
         if name.lower().endswith((".pyc", ".pyo")):
             report.add(PYC, name)
         try:
@@ -247,8 +251,12 @@ def show(report, exe, paths, words):
 
 def main(argv=None):
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    parser = argparse.ArgumentParser(description="Look inside a built TGDeleter.exe for traces of the build machine.")
-    parser.add_argument("exe", nargs="?", default=os.path.join(root, "TGDeleter.exe"), help="default: TGDeleter.exe in the project root")
+    parser = argparse.ArgumentParser(description="Look inside a built TGChatManager.exe for traces of the build machine.")
+    default_exe = os.path.join(root, "TGChatManager.exe")
+    legacy = os.path.join(root, "TGDeleter.exe")
+    if not os.path.isfile(default_exe) and os.path.isfile(legacy):
+        default_exe = legacy
+    parser.add_argument("exe", nargs="?", default=default_exe, help="default: TGChatManager.exe or legacy TGDeleter.exe")
     parser.add_argument("--words", metavar="FILE", help="extra words to look for, one per line (# starts a comment)")
     args = parser.parse_args(argv)
     try:

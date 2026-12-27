@@ -1,0 +1,46 @@
+TG Chat Manager 0.9.0-beta.4 | Windows 10 / 11 x64
+
+Перед запуском
+
+Прочитайте LICENSE, NOTICE и THIRD_PARTY_LICENSES.txt. Пользователи и
+распространители должны согласиться с условиями для кода Microsoft
+в разделе «Additional Conditions for this Windows binary build» файла
+THIRD_PARTY_LICENSES.txt. Если вы не согласны, не используйте и не
+распространяйте эту сборку Windows. Эти условия относятся только к коду
+Microsoft. У остальных компонентов свои лицензии.
+
+Распакуйте архив в личную папку с правом записи. Запустите TGChatManager.exe.
+TGDeleter.exe - такая же копия для прежних ярлыков. Открывайте только одну.
+Оба файла без цифровой подписи. Контрольные суммы находятся в SHA256SUMS.txt.
+
+При обновлении закройте программу через «Выход». Сохраните резервную копию
+прежней папки в защищённом месте. Обновите файлы программы в прежней папке.
+Не передавайте никому настройки, сессии, журналы и выгрузки. Для отката
+закройте программу и верните прежние EXE. Удалённые сообщения не восстановятся.
+
+При передаче программы сохраните вместе с ней LICENSE, NOTICE, WINDOWS.txt,
+THIRD_PARTY_NOTICES.md, THIRD_PARTY_LICENSES.txt и REBUILD.zip. В архиве
+REBUILD.zip находятся исходники и инструкция по замене библиотек LGPL.
+
+Before you start
+
+Read LICENSE, NOTICE and THIRD_PARTY_LICENSES.txt. End users and distributors
+must accept the terms for Microsoft code in the section "Additional Conditions
+for this Windows binary build" in THIRD_PARTY_LICENSES.txt. If you do not
+accept those terms, do not use or distribute this Windows build. They apply
+only to Microsoft code. Other components retain their own licences.
+
+Extract the ZIP to a private, writable folder. Run TGChatManager.exe.
+TGDeleter.exe is an identical copy for existing shortcuts. Run only one.
+Both files are unsigned. SHA256SUMS.txt lists the checksums.
+
+To update, quit via “Выход” (Exit). Back up your previous folder securely
+and update the program files in place. Keep your settings, sessions, logs
+and exports private. To roll back, quit and restore the old executables.
+Rolling back will not restore deleted messages.
+
+When redistributing the app, include LICENSE, NOTICE, WINDOWS.txt,
+THIRD_PARTY_NOTICES.md, THIRD_PARTY_LICENSES.txt and REBUILD.zip.
+REBUILD.zip contains the sources and instructions for replacing LGPL libraries.
+
+https://github.com/therudywolf/tg-chat-manager/releases/tag/v0.9.0-beta.4

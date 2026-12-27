@@ -1,13 +1,13 @@
 
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-# TG Deleter - Desktop utility for managing Telegram messages
+# TG Chat Manager - Telegram messages, members and exports
 # Required Notice: Copyright (c) 2026 Rudy Wolf (https://github.com/therudywolf)
+# Required Notice: Original project: https://github.com/therudywolf/tg-chat-manager
 # Licensed under the PolyForm Noncommercial License 1.0.0; see the LICENSE file.
 
 """
 Главное окно приложения.
 """
-import json
 import os
 import re
 import sys
@@ -31,11 +31,18 @@ from core import (
     load_api_config,
     get_project_root,
 )
-from ui.plural import in_chats, messages
+from ui.plural import messages
+from ui.operations import OperationGate
+from ui.privacy import is_private, set_private, personal
+from ui.results import Outcome, ResultsFrame
+from ui.window_state import MIN_WIDTH, MIN_HEIGHT, configure_display, fit_geometry, read_window, save_window
 from ui.queues import request_queue, response_queue, log_queue, scan_paused, scan_stop_requested
-from ui.theme import PAD, PAD_SM, SIDEBAR_WIDTH, font, set_theme
+from ui.art import icon
+from ui.theme import (
+    CANVAS_BG, DANGER_SOFT, DANGER_TEXT, SIDEBAR_WIDTH, SURFACE, TEXT_MUTED, font, set_theme,
+)
 from ui.logging_config import setup_file_logging
-from ui.cache_export import load_places_from_cache, save_places_to_cache, get_cache_mtime_str, clear_cache
+from ui.cache_export import load_places_from_cache, save_places_to_cache, get_cache_mtime_str, clear_cache, remove_confirmed
 from ui.places_frame import PlacesFrame
 from ui.posts_frame import PostsFrame
 from ui.export_frame import ExportFrame
@@ -58,10 +65,6 @@ log = logging.getLogger("tg_deleter")
 _PROJECT_ROOT = get_project_root()
 _MAX_LOG_LINES = 1000
 _MAX_MSGS_PER_CYCLE = 200
-# Окно меньше этого не нужно: ниже по ширине в экране «Чаты» обрезаются кнопки, ниже по высоте боковая панель
-# не вмещает нижние кнопки. Проверяется tests/test_ui_layout.py.
-MIN_WIDTH = 1180
-MIN_HEIGHT = 680
 DEFAULT_GEOMETRY = "1280x800"
 
 
@@ -83,15 +86,25 @@ class QueueLogHandler(logging.Handler):
 
 class App:
     def __init__(self):
+        state = read_window(self._geometry_config_path())
+        set_private(state.get("privacy") is True)
+        self._views = state.get("views") if isinstance(state.get("views"), dict) else {}
+        self._gate = OperationGate()
+        self._connected = False
+        self._pending_count = 0
+        self._member_error = False
         load_api_config()
         load_config()
         set_theme(get_api_config().get("theme") or "dark")
         self.root = ctk.CTk()
-        self.root.title("TG Deleter — удаление своих сообщений")
+        self.root.title("TG Chat Manager")
+        self._limits = configure_display(self.root)
         self.root.minsize(MIN_WIDTH, MIN_HEIGHT)
-        self.root.configure(fg_color=("gray95", "#121212"))
+        self.root.configure(fg_color=CANVAS_BG)
         self._set_window_icon()
 
+        self._view_owner = get_current_session()
+        self._restore_on_reveal = is_private()
         self.me = None
         self.places: list = []
         self._worker_started = False
@@ -106,7 +119,7 @@ class App:
             resource_path("assets", "icon.png"),
             on_show=lambda: self.root.after(0, self._show_window),
             on_quit=lambda: self.root.after(0, self._quit_app),
-            title="TG Deleter",
+            title="TG Chat Manager",
         )
 
         self._load_window_geometry()
@@ -133,7 +146,7 @@ class App:
         content_holder.pack(side="left", fill="both", expand=True)
 
         content = ctk.CTkFrame(content_holder, fg_color="transparent")
-        content.pack(fill="both", expand=True, padx=PAD, pady=PAD)
+        content.pack(fill="both", expand=True, padx=22, pady=(18, 16))
 
         has_api = get_api_id() and get_api_hash()
         self.settings_frame = SettingsFrame(content, on_saved=self._on_settings_saved, is_initial_setup=not has_api)
@@ -161,16 +174,33 @@ class App:
             on_unban=self._on_unban_user_in_chats,
         )
 
+        self.sidebar.on_toggle_privacy = self._toggle_privacy
+        self.settings_frame.on_add_account = self.sidebar._add_account
+        self.settings_frame.on_open_chats = self._show_places
+        for frame in (self.sidebar, self.places_frame, self.posts_frame, self.export_frame,
+                      self.members_frame, self.settings_frame):
+            frame.can_start = self._can_start
+        self._deleting = False
+        self.places_frame.on_delete_start = self._begin_deletion
+        self.posts_frame.on_delete_start = self._begin_deletion
+        self._content = content
+        self._deletion_bar = ctk.CTkFrame(content_holder, fg_color=DANGER_SOFT, corner_radius=0)
+        self._deletion_status = ctk.CTkLabel(self._deletion_bar, text="", font=font(13, "bold"), anchor="w",
+                                             text_color=DANGER_TEXT)
+        self._deletion_status.pack(side="left", padx=22, pady=6)
+        self._stop_deletion = ctk.CTkButton(self._deletion_bar, text="Остановить   Esc", command=self._on_escape,
+                                           image=icon("stop", 16, "danger"), height=32, width=160,
+                                           fg_color=SURFACE, hover_color=CANVAS_BG, text_color=DANGER_TEXT,
+                                           text_color_disabled=TEXT_MUTED)
+        self._stop_deletion.pack(side="right", padx=22, pady=6)
         self._log_visible = False
-        self.log_frame = ctk.CTkFrame(content_holder, fg_color=("gray90", "gray15"), height=160)
-        self.log_frame.pack_propagate(False)
-        log_inner = ctk.CTkFrame(self.log_frame, fg_color="transparent")
-        log_inner.pack(fill="both", expand=True, padx=PAD_SM, pady=PAD_SM)
-        ctk.CTkLabel(log_inner, text="Лог", font=font(12, "bold")).pack(anchor="w")
-        self.log_text = ctk.CTkTextbox(log_inner, height=120, font=ctk.CTkFont(size=12), wrap="word")
-        self.log_text.pack(fill="both", expand=True)
-        self.log_text.insert("end", "Здесь выводятся сообщения авторизации и работы приложения.\n")
-        self.log_text.see("end")
+        self._active_section = "settings" if not has_api else "chats"
+        self.log_frame = ResultsFrame(content)
+        self.log_text = self.log_frame.log
+        self._screens = {
+            "chats": self.places_frame, "posts": self.posts_frame, "members": self.members_frame,
+            "export": self.export_frame, "settings": self.settings_frame, "log": self.log_frame,
+        }
 
         self._log_handler = QueueLogHandler()
         self._log_handler.setFormatter(logging.Formatter("[%(asctime)s] %(levelname)s: %(message)s", datefmt="%H:%M:%S"))
@@ -232,20 +262,27 @@ class App:
             "flood_wait": self._handle_flood_wait,
         }
 
-        if not has_api:
-            self.sidebar.set_active_section("settings")
-            self.settings_frame.pack(fill="both", expand=True)
-        else:
-            self.sidebar.set_active_section("chats")
-            self.places_frame.pack(fill="both", expand=True)
-            self._load_and_show_cache()
+        if has_api:
             self._start_worker()
-            if not get_accounts_list():
-                self.sidebar.update_profile(None, None)
+        if not has_api or not get_accounts_list():
+            self.sidebar.update_profile(None)
+            self.settings_frame.set_initial_setup(not has_api)
+            self._navigate("settings")
+        else:
+            self._navigate("chats")
+            self._load_and_show_cache()
+            self._restore_view()
+        self._update_readiness()
+        if is_private():
+            self._refresh_privacy()
 
+        self.root.bind("<Control-Shift-P>", lambda e: self._toggle_privacy())
         self.root.bind("<Control-s>", lambda e: self._on_start_scan_hotkey())
         self.root.bind("<Escape>", lambda e: self._on_escape())
-        self.root.bind("<F5>", lambda e: self._refresh_cache())
+        self.root.bind("<F5>", lambda e: self._refresh_cache() if self._active_section == "chats" else None)
+        self.root.bind("<Control-f>", self._focus_search)
+        for i, action in enumerate((self._show_places, self._show_export, self._show_members, self._show_settings), 1):
+            self.root.bind(f"<Control-Key-{i}>", lambda event, fn=action: fn())
 
         self.root.after(100, self._check_queue)
 
@@ -275,7 +312,7 @@ class App:
             mtime = get_cache_mtime_str(session)
             if mtime:
                 self.places_frame.status_label.configure(
-                    text=f"Кэш от {mtime}. Чатов: {len(self.places)}. Сканировать или обновить из кэша."
+                    text=f"Сохранённые результаты  ·  {mtime}"
                 )
             return True
         self.places_frame.status_label.configure(
@@ -310,118 +347,214 @@ class App:
         return True
 
     def _load_window_geometry(self):
-        path = self._geometry_config_path()
-        if os.path.isfile(path):
-            try:
-                with open(path, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-                geo = data.get("geometry", "")
-                if isinstance(geo, str) and self._geometry_on_screen(geo):
-                    self.root.geometry(geo)
-                    return
-            except Exception:
-                pass
-        self.root.geometry(DEFAULT_GEOMETRY)
+        value = read_window(self._geometry_config_path()).get("geometry")
+        if not isinstance(value, str) or not self._geometry_on_screen(value):
+            value = DEFAULT_GEOMETRY
+        self.root.geometry(fit_geometry(value, self._limits) or DEFAULT_GEOMETRY)
+
+    def _remember_view(self):
+        if not self._view_owner or is_private():
+            return
+        section = self._before_log if self._log_visible else self._active_section
+        current = self.posts_frame.current_place
+        self._views[self._view_owner] = {
+            "section": section, "chat_id": current.chat_id if current and section == "posts" else None,
+            "chats": self.places_frame.view_state(), "posts": self.posts_frame.view_state(),
+        }
+
+    def _restore_view(self):
+        if not self._view_owner or is_private():
+            return
+        state = self._views.get(self._view_owner)
+        if not isinstance(state, dict):
+            return
+        try:
+            self.places_frame.restore_view(state.get("chats", {}))
+            section = state.get("section")
+            if section == "posts":
+                chat = next((p for p in self.places if p.chat_id == state.get("chat_id")), None)
+                if chat is not None:
+                    self._open_place(chat)
+                    self.posts_frame.restore_view(state.get("posts", {}))
+            elif section in ("chats", "members", "export"):
+                self._navigate(section)
+        except (ValueError, KeyError, TypeError, AttributeError):
+            self._views.pop(self._view_owner, None)
+            self.places_frame._reset_filters()
 
     def _save_window_geometry(self):
         try:
-            with open(self._geometry_config_path(), "w", encoding="utf-8") as f:
-                json.dump({"geometry": self.root.geometry()}, f)
-        except Exception:
-            pass
+            self._remember_view()
+            save_window(self._geometry_config_path(), self.root.geometry(), self._views, is_private())
+        except (OSError, ValueError, TypeError):
+            log.warning("Не удалось сохранить состояние окна")
 
-    # ------------------------------------------------------------------
-    # Navigation
-    # ------------------------------------------------------------------
+    @property
+    def _operation_running(self):
+        return bool(self._gate.active)
+
+    @_operation_running.setter
+    def _operation_running(self, value):
+        # Совместимость с прежними контроллерами экрана и изолированными тестами.
+        self._gate.active = (self._gate.active or "legacy") if value else ""
+
+    def _can_start(self):
+        if is_private():
+            messagebox.showinfo("Приватность", "Чтобы выполнить действие, сначала отключите приватный режим.")
+            return False
+        if self._operation_running or self._deleting or self._pending_switch_session:
+            messagebox.showinfo("Операция выполняется", "Дождитесь завершения операции или нажмите Esc для остановки.")
+            return False
+        return not self._closing
+
+    def _begin(self, name):
+        return self._can_start() and self._gate.begin(name, scan_paused, scan_stop_requested)
+
+    def _update_readiness(self):
+        self.settings_frame.update_readiness(bool(get_current_session()), self._connected, bool(self.places))
+
+    def _clear_log(self):
+        self.log_text.configure(state="normal")
+        self.log_text.delete("1.0", "end")
+        if is_private():
+            self.log_text.insert("end", "Журнал скрыт. Новые записи отключены на время показа экрана.")
+        self.log_text.configure(state="disabled")
+        while True:
+            try:
+                log_queue.get_nowait()
+            except Empty:
+                break
+
+    def _toggle_privacy(self):
+        if self._operation_running or self._pending_switch_session:
+            messagebox.showinfo("Приватность", "Сначала дождитесь окончания операции или остановите её клавишей Esc.")
+            return
+        if not is_private():
+            self._remember_view()
+        set_private(not is_private())
+        self._refresh_privacy()
+        if not is_private() and self._restore_on_reveal:
+            self._restore_on_reveal = False
+            self._restore_view()
+        self._save_window_geometry()
+
+    def _refresh_privacy(self):
+        self._clear_log()
+        for frame in (self.sidebar, self.places_frame, self.posts_frame, self.export_frame,
+                      self.members_frame, self.settings_frame):
+            frame.refresh_privacy()
+        for frame in (self.places_frame, self.export_frame, self.members_frame):
+            frame.status_label.configure(text="Приватный режим. Персональные данные скрыты." if is_private() else "")
+
+    def _navigate(self, key):
+        previous = self._screens[self._active_section]
+        if self._active_section != key:
+            previous.pack_forget()
+        self._active_section = key
+        self._log_visible = key == "log"
+        self.sidebar.set_active_section("chats" if key == "posts" else key)
+        self._screens[key].pack(fill="both", expand=True)
 
     def _on_settings_saved(self):
-        """После сохранения настроек: если раньше не было API — показать основной экран и запустить воркер."""
-        self.settings_frame.pack_forget()
-        self.sidebar.set_active_section("chats")
-        self.places_frame.pack(fill="both", expand=True)
-        self._load_and_show_cache()
+        self.export_frame.include_media_var.set(self.settings_frame.export_media_var.get())
+        self.export_frame._toggle_media_options()
+        self.export_frame._refresh_limit()
         self._start_worker()
+        self._update_readiness()
+        if not get_accounts_list():
+            self.sidebar.update_profile(None)
+            self.settings_frame.set_initial_setup(False)
+            return
+        self._show_places()
+        if not self.places:
+            self._load_and_show_cache()
 
     def _show_settings(self):
-        self.places_frame.pack_forget()
-        self.posts_frame.pack_forget()
-        self.export_frame.pack_forget()
-        self.members_frame.pack_forget()
-        self.sidebar.set_active_section("settings")
-        self.settings_frame.set_initial_setup(False)
-        self.settings_frame.refresh_from_config()
-        self.settings_frame.pack(fill="both", expand=True)
+        if self._active_section != "settings":
+            self.settings_frame.set_initial_setup(not (get_api_id() and get_api_hash()))
+            self.settings_frame.refresh_from_config()
+        self._update_readiness()
+        self._navigate("settings")
 
     def _toggle_log(self):
-        self._log_visible = not self._log_visible
         if self._log_visible:
-            self.log_frame.pack(side="bottom", fill="x", padx=0, pady=0)
-            self.log_text.see("end")
+            self._navigate(self._before_log)
         else:
-            self.log_frame.pack_forget()
+            self._before_log = self._active_section
+            self._navigate("log")
+            if self.log_frame._show_log:
+                self.log_frame.toggle()
 
     def _show_places(self):
-        self.settings_frame.pack_forget()
-        self.posts_frame.pack_forget()
-        self.export_frame.pack_forget()
-        self.members_frame.pack_forget()
-        self.sidebar.set_active_section("chats")
-        self.places_frame.pack(fill="both", expand=True)
+        self.places_frame._describe_scope()
+        self._navigate("chats")
 
     def _show_export(self):
-        self.settings_frame.pack_forget()
-        self.posts_frame.pack_forget()
-        self.places_frame.pack_forget()
-        self.members_frame.pack_forget()
-        self.sidebar.set_active_section("export")
-        self.export_frame.pack(fill="both", expand=True)
+        self._navigate("export")
 
     def _show_members(self):
-        self.settings_frame.pack_forget()
-        self.posts_frame.pack_forget()
-        self.places_frame.pack_forget()
-        self.export_frame.pack_forget()
-        self.sidebar.set_active_section("members")
-        self.members_frame.pack(fill="both", expand=True)
+        self._navigate("members")
+
+    def _focus_search(self, event=None):
+        frame = self._screens[self._active_section]
+        entry = getattr(frame, "search_entry", None)
+        if entry is not None and entry.winfo_ismapped():
+            entry.focus_set()
+            entry.select_range(0, "end")
+            return "break"
 
     # ------------------------------------------------------------------
     # Account management
     # ------------------------------------------------------------------
 
     def _on_switch_account(self, session_name):
-        session_name = (session_name or "").strip()
-        if not session_name:
+        if not self._can_start():
             return
+        if not self._worker_started:
+            if not (get_api_id() and get_api_hash()):
+                self._show_settings()
+                self.settings_frame._status("Сначала сохраните ключи API для подключения.")
+                return
+            self._start_worker()
+            if not self._worker_started:
+                return
+        session_name = (session_name or "").strip() or None
+        if not session_name and get_accounts_list():
+            return
+        self._remember_view()
+        self._view_owner = None
+        self._gate.begin("switch", scan_paused, scan_stop_requested)
         self._pending_switch_session = session_name
-        if self._operation_running or getattr(self.places_frame, "_scanning", False):
-            scan_stop_requested.set()
-            scan_paused.clear()
-            self.places_frame.status_label.configure(text=f"Останавливаю текущую операцию и переключаюсь на {session_name}...")
-            self.export_frame.status_label.configure(text=f"Останавливаю текущую операцию и переключаюсь на {session_name}...")
-        else:
-            self.places_frame.status_label.configure(text=f"Переключаюсь на {session_name}...")
-            self.export_frame.status_label.configure(text=f"Переключаюсь на {session_name}...")
+        self._clear_previous_account()
+        self.places_frame.status_label.configure(text="Переключение аккаунта…")
         request_queue.put(("switch_account", session_name))
 
     def _on_clear_cache(self):
+        if not self._can_start():
+            return
+        if not messagebox.askyesno("Сбросить кэш", "Убрать сохранённый список чатов текущего аккаунта? "
+                                   "Сообщения в Telegram и папки экспорта сохранятся.", default="no"):
+            return
         clear_cache(get_current_session())
+        self._views.pop(self._view_owner, None)
+        self.posts_frame.set_place(None)
         self.places = []
         self.places_frame.set_places(self.places)
         self.places_frame.status_label.configure(text="Кэш сброшен. Нажмите «Сканировать».")
 
     def _on_logout(self):
-        if not messagebox.askyesno("Выйти из аккаунта", "Выйти из аккаунта?"):
+        others = [name for name in get_accounts_list() if name != get_current_session()]
+        effect = f"Переключиться на «{others[0]}»?" if others else "Закрыть программу?"
+        if not messagebox.askyesno("Выйти из аккаунта", f"{effect} Сессия Telegram сохранится на компьютере."):
             return
-        accounts = get_accounts_list()
-        if len(accounts) > 1:
-            current = get_current_session()
-            others = [a for a in accounts if a != current]
-            if others:
-                request_queue.put(("switch_account", others[0]))
-                return
-        self._quit_app()
+        if others:
+            self._on_switch_account(others[0])
+        else:
+            self._quit_app()
 
     def _refresh_cache(self):
+        if not self._can_start():
+            return
         session = get_current_session()
         if not self._load_and_show_cache(session):
             self.places_frame.status_label.configure(text="Кэш не найден или пуст.")
@@ -435,8 +568,11 @@ class App:
     # ------------------------------------------------------------------
 
     def _on_start_scan(self):
-        self._operation_running = True
-        self._pending_switch_session = None
+        if self._worker_started and not self._connected:
+            messagebox.showwarning("Сканирование", "Дождитесь подключения аккаунта.")
+            return False
+        if not self._begin("scan"):
+            return False
         self.places = []
         self.places_frame.set_places(self.places)
 
@@ -445,10 +581,8 @@ class App:
             messagebox.showwarning("Экспорт", "Сначала добавьте аккаунт.")
             self.export_frame.set_loading(False)
             return
-        scan_paused.clear()
-        scan_stop_requested.clear()
-        self._operation_running = True
-        self._pending_switch_session = None
+        if not self._begin("list_export_dialogs"):
+            return
         request_queue.put((
             "list_export_dialogs",
             include_groups,
@@ -465,10 +599,9 @@ class App:
         if not get_current_session():
             messagebox.showwarning("Экспорт", "Сначала добавьте аккаунт.")
             return
-        scan_paused.clear()
-        scan_stop_requested.clear()
-        self._operation_running = True
-        self._pending_switch_session = None
+        if not self._begin("export_chats"):
+            return
+        self._pending_count = len(chat_ids)
         parallel_chats = get_export_parallel_chats()
         self.places_frame.set_scanning(True, label="Экспортирую")
         self.export_frame.start_export_progress(len(chat_ids), parallel_chats)
@@ -480,27 +613,24 @@ class App:
     # Участники: удаление из чатов и добавление в чаты
     # ------------------------------------------------------------------
 
-    def _member_op_ready(self) -> bool:
+    def _member_op_ready(self, name) -> bool:
         """Проверить аккаунт и подготовить события перед операцией с участником."""
         if not get_current_session():
             messagebox.showwarning("Участники", "Сначала добавьте аккаунт.")
             self.members_frame.set_busy(False)
             return False
-        scan_paused.clear()
-        scan_stop_requested.clear()
-        self._operation_running = True
-        self._pending_switch_session = None
-        return True
+        return self._begin(name)
 
     def _on_resolve_user(self, query):
         if not get_current_session():
             messagebox.showwarning("Участники", "Сначала добавьте аккаунт.")
             self.members_frame.set_user_error("Нет активного аккаунта.")
             return
-        request_queue.put(("resolve_user", query))
+        if self._begin("resolve_user"):
+            request_queue.put(("resolve_user", query))
 
     def _on_find_user_chats(self, user_id, deep, include_groups, include_channels):
-        if not self._member_op_ready():
+        if not self._member_op_ready("find_user_chats"):
             return
         request_queue.put((
             "find_user_chats", user_id, deep, include_groups, include_channels,
@@ -508,7 +638,7 @@ class App:
         ))
 
     def _on_load_member_chats(self, include_groups, include_channels):
-        if not self._member_op_ready():
+        if not self._member_op_ready("list_member_chats"):
             return
         request_queue.put((
             "list_member_chats", include_groups, include_channels,
@@ -516,43 +646,52 @@ class App:
         ))
 
     def _on_remove_user_from_chats(self, user_id, chat_pairs, ban):
-        if not self._member_op_ready():
+        if not self._member_op_ready("remove_user_from_chats"):
             return
+        self._member_error = False
+        self._pending_count = len(chat_pairs)
         request_queue.put(("remove_user_from_chats", user_id, chat_pairs, ban))
 
     def _on_add_user_to_chats(self, user_id, chat_pairs):
-        if not self._member_op_ready():
+        if not self._member_op_ready("add_user_to_chats"):
             return
+        self._member_error = False
+        self._pending_count = len(chat_pairs)
         request_queue.put(("add_user_to_chats", user_id, chat_pairs))
 
     def _on_unban_user_in_chats(self, user_id, chat_pairs):
-        if not self._member_op_ready():
+        if not self._member_op_ready("unban_user_in_chats"):
             return
+        self._member_error = False
+        self._pending_count = len(chat_pairs)
         request_queue.put(("unban_user_in_chats", user_id, chat_pairs))
 
     def _on_find_chat_admins(self, chat_pairs, target_user_id):
-        if not self._member_op_ready():
+        if not self._member_op_ready("find_chat_admins"):
             return
         request_queue.put((
             "find_chat_admins", chat_pairs, target_user_id, scan_paused, scan_stop_requested,
         ))
 
     def _open_place(self, place: Place):
-        self.places_frame.pack_forget()
-        self.posts_frame.pack(fill="both", expand=True)
         self.posts_frame.set_place(place)
+        self._navigate("posts")
 
     # ------------------------------------------------------------------
     # Log
     # ------------------------------------------------------------------
 
     def _append_log(self, text):
+        if is_private():
+            return
         try:
+            self.log_text.configure(state="normal")
             self.log_text.insert("end", str(text).strip() + "\n")
             line_count = int(self.log_text.index("end-1c").split(".")[0])
             if line_count > _MAX_LOG_LINES:
                 self.log_text.delete("1.0", f"{line_count - _MAX_LOG_LINES}.0")
             self.log_text.see("end")
+            self.log_text.configure(state="disabled")
         except Exception:
             pass
 
@@ -609,7 +748,7 @@ class App:
             me = msg[1]
             session = msg[2] if len(msg) > 2 else None
         log.debug("Got me")
-        if session and session != get_current_session():
+        if self._pending_switch_session or (session and session != get_current_session()):
             return
         self.me = me
         if session and self.me:
@@ -622,23 +761,54 @@ class App:
                 "avatar_path": self.me.get("avatar_path"),
             })
         self.sidebar.update_profile(self.me, session)
+        self._update_readiness()
 
     def _handle_switch_account_done(self, msg):
         session = msg.session if isinstance(msg, SwitchAccountDoneMsg) else msg[1]
         log.debug("Got switch_account_done: %s", session)
+        if not self._gate.finish("switch"):
+            return
         self._pending_switch_session = None
-        self._operation_running = False
+        active = get_current_session()
+        if active != session:
+            self._clear_previous_account()
+            self._view_owner = active
+            self.sidebar.set_account(active)
+            self.places_frame.status_label.configure(text="Смена профиля не подтверждена. Проверьте активный аккаунт.")
+            return
+        self._view_owner = session
         self.places_frame.set_scanning(False)
         self.export_frame.set_loading(False)
-        self.places = []
-        self.places_frame.set_places(self.places)
-        self.export_frame.set_dialogs([])
-        self.members_frame.reset()
+        self._clear_previous_account()
+        self._update_readiness()
+        if not session:
+            self._show_settings()
+            return
         if not self._load_and_show_cache(session):
             self.places_frame.status_label.configure(
                 text="Аккаунт: %s. Нажмите «Сканировать» или «Обновить из кэша»." % (get_current_session() or "—")
             )
         self.sidebar.set_account(session)
+        self._restore_view()
+
+    def _clear_previous_account(self):
+        self._connected = False
+        self.log_frame.reset()
+        self._clear_log()
+        self.me = None
+        self.places = []
+        self.sidebar.update_profile(None)
+        self.places_frame.set_places([])
+        self.places_frame.sort_var.set("По названию")
+        self.places_frame._reset_filters()
+        self.posts_frame.set_place(None)
+        self.export_frame.set_dialogs([])
+        self.members_frame.reset()
+        if self._active_section == "posts":
+            self._show_places()
+        if self._log_visible:
+            self._before_log = "chats"
+        self.places_frame.status_label.configure(text="Добавьте аккаунт, чтобы найти свои сообщения.")
 
     def _handle_scan_progress(self, msg):
         log.debug("Got scan_progress")
@@ -667,19 +837,24 @@ class App:
     def _handle_scan_done(self, msg):
         log.debug("Got scan_done")
         if isinstance(msg, ScanDoneMsg):
-            self.places = msg.places
+            places = msg.places
             stopped = msg.stopped
             session = msg.session
         else:
-            self.places = msg[1]
+            places = msg[1]
             stopped = msg[2] if len(msg) > 2 else False
             session = msg[3] if len(msg) > 3 else get_current_session()
         mtime = get_cache_mtime_str(session)
-        self._operation_running = False
-        if self._pending_switch_session and session != self._pending_switch_session:
+        if not self._gate.finish("scan"):
+            return
+        if self._pending_switch_session or session != get_current_session():
             self.places_frame.set_scanning(False)
             self.places_frame.status_label.configure(text="Операция остановлена. Переключаю аккаунт...")
             return
+        self.places = places
+        self.log_frame.add(Outcome("Сканирование", len(self.places), "Чатов", stopped=stopped,
+                                   note=f"Найдено сообщений: {sum(len(p.messages) for p in self.places)}"))
+        self._update_readiness()
         if not stopped:
             save_places_to_cache(self.places, session)
             mtime = get_cache_mtime_str(session)
@@ -691,107 +866,116 @@ class App:
             )
         elif len(self.places) == 0:
             self.places_frame.status_label.configure(
-                text="Скан завершён. Чатов с вашими сообщениями не найдено. Кэш обновлён (%s)." % (mtime or "")
+                text="В пределах скана ваших сообщений не найдено. Кэш обновлён (%s)." % (mtime or "")
             )
         else:
             self.places_frame.status_label.configure(
-                text="Кэш обновлён (%s). Чатов: %s. Выберите чат и нажмите «Открыть»." % (mtime or "", len(self.places))
+                text=f"Скан завершён  ·  {mtime or 'Результаты загружены'}  ·  Число справа показывает, сколько ваших сообщений найдено."
             )
 
-    def _handle_delete_op_status(self, msg):
-        self._operation_running = True
-        text = msg.text if isinstance(msg, DeleteOpStatusMsg) else (msg[1] if len(msg) > 1 else "")
+    def _begin_deletion(self):
+        if not self._view_owner or self._view_owner != get_current_session():
+            messagebox.showwarning("Удаление", "Проверьте активный аккаунт и заново загрузите список.")
+            return False
+        if not self._begin("delete"):
+            return False
+        self._show_deletion("Начинаю удаление…")
+        return True
+
+    def _show_deletion(self, text):
+        if not self._deleting:
+            if self._gate.active not in ("", "legacy", "delete"):
+                return
+            self._gate.active = "delete"
+            self._deleting = True
+            self.places_frame.set_scanning(True, label="Удаляю")
+            self._stop_deletion.configure(state="normal")
+            self._deletion_bar.pack(before=self._content, fill="x")
+        if scan_stop_requested.is_set():
+            text = "Останавливаю удаление…"
+        text = personal(text, "Удаление сообщений")
+        self._deletion_status.configure(text=text)
         self.places_frame.status_label.configure(text=text)
-        self.places_frame.set_scanning(True, label="Удаляю")
 
-    def _handle_delete_done(self, msg):
-        log.debug("Got delete_done")
-        if isinstance(msg, DeleteDoneMsg):
-            cid, deleted_ids, stopped = msg.chat_id, msg.deleted_ids, msg.stopped
-        else:
-            cid, deleted_ids = msg[1], msg[2]
-            stopped = msg[3] if len(msg) > 3 else False
-        self._operation_running = False
+    def _finish_deletion(self):
+        if not self._gate.finish("delete"):
+            return False
+        self._deleting = False
+        self._deletion_bar.pack_forget()
         self.places_frame.set_scanning(False)
-        deleted_set = set(deleted_ids)
-        self.posts_frame.remove_deleted_ids(deleted_ids)
-        for p in self.places:
-            if p.chat_id == cid:
-                p.messages = [(m[0], m[1], m[2]) for m in p.messages if m[0] not in deleted_set]
-                break
-        self.places = [p for p in self.places if p.messages]
-        self.places_frame.set_places(self.places)
-        title = "Остановлено" if stopped else "Готово"
-        messagebox.showinfo(title, "Удалено сообщений: %s" % len(deleted_ids))
+        return True
 
-    def _handle_delete_all_except_done(self, msg):
-        log.debug("Got delete_all_except_done")
-        if isinstance(msg, DeleteAllExceptDoneMsg):
-            deleted_map, stopped = msg.deleted_map, msg.stopped
-        else:
-            deleted_map = msg[1] if len(msg) > 1 else {}
-            stopped = msg[2] if len(msg) > 2 else False
-        self._operation_running = False
-        self.places_frame.set_scanning(False)
-        except_cid = self.posts_frame.current_place.chat_id if self.posts_frame.current_place else None
-        total_deleted = sum(len(v) for v in deleted_map.values()) if deleted_map else 0
-        for p in self.places:
-            if p.chat_id != except_cid:
-                del_ids = deleted_map.get(p.chat_id, [])
-                if del_ids:
-                    del_set = set(del_ids)
-                    p.messages = [(m[0], m[1], m[2]) for m in p.messages if m[0] not in del_set]
-        self.places = [p for p in self.places if p.messages]
-        self.places_frame.set_places(self.places)
-        messagebox.showinfo("Остановлено" if stopped else "Готово", "Удалено сообщений: %s" % total_deleted)
-
-    def _handle_delete_all_no_scan_done(self, msg):
-        log.debug("Got delete_all_no_scan_done")
-        if isinstance(msg, DeleteAllNoScanDoneMsg):
-            cid, count, stopped = msg.chat_id, msg.count, msg.stopped
-        else:
-            cid, count = msg[1], msg[2]
-            stopped = msg[3] if len(msg) > 3 else False
-        self._operation_running = False
-        self.places_frame.set_scanning(False)
-        for p in self.places:
-            if p.chat_id == cid:
-                p.messages = []
-                break
-        self.places = [p for p in self.places if p.messages]
-        self.places_frame.set_places(self.places)
-        if self.posts_frame.current_place and self.posts_frame.current_place.chat_id == cid:
-            self.posts_frame.current_place.messages = []
-            self.posts_frame.set_place(self.posts_frame.current_place)
-        messagebox.showinfo("Остановлено" if stopped else "Готово", "Удалено сообщений: %s" % count)
+    def _handle_delete_op_status(self, msg):
+        self._show_deletion(msg.text if isinstance(msg, DeleteOpStatusMsg) else msg[1])
 
     def _handle_delete_batch_progress(self, msg):
         if isinstance(msg, DeleteBatchProgressMsg):
             i, total = msg.current, msg.total
         else:
             i, total = msg[1], msg[2]
-        self.places_frame.status_label.configure(text="Удаление в чатах: %s из %s…" % (i, total))
+        self._show_deletion(f"Удаление в чатах: {i} из {total}…")
+
+    def _handle_delete_done(self, msg):
+        if isinstance(msg, DeleteDoneMsg):
+            cid, ids, stopped = msg.chat_id, msg.deleted_ids, msg.stopped
+        else:
+            cid, ids, stopped = msg[1], msg[2], bool(msg[3]) if len(msg) > 3 else False
+        self._apply_deletion("Удаление по списку", msg, stopped, {cid: ids})
+
+    def _handle_delete_all_except_done(self, msg):
+        if isinstance(msg, DeleteAllExceptDoneMsg):
+            removed, stopped = msg.deleted_map, msg.stopped
+        else:
+            removed, stopped = msg[1], bool(msg[2]) if len(msg) > 2 else False
+        self._apply_deletion("Удаление в остальных чатах", msg, stopped, removed)
+
+    def _handle_delete_all_no_scan_done(self, msg):
+        if isinstance(msg, DeleteAllNoScanDoneMsg):
+            count, stopped = msg.count, msg.stopped
+        else:
+            count, stopped = msg[2], bool(msg[3]) if len(msg) > 3 else False
+        self._apply_deletion("Удаление без скана", msg, stopped, {}, legacy_count=count)
 
     def _handle_delete_batch_done(self, msg):
         if isinstance(msg, DeleteBatchDoneMsg):
-            total_deleted, chat_ids, stopped = msg.total_deleted, msg.chat_ids, msg.stopped
+            count, chats, stopped = msg.total_deleted, msg.chat_ids, msg.stopped
         else:
-            total_deleted, chat_ids = msg[1], msg[2]
-            stopped = msg[3] if len(msg) > 3 else False
-        self._operation_running = False
-        self.places_frame.set_scanning(False)
-        for cid in chat_ids:
-            for p in self.places:
-                if p.chat_id == cid:
-                    p.messages = []
-                    break
-        self.places = [p for p in self.places if p.messages]
-        self.places_frame.set_places(self.places)
-        if self.posts_frame.current_place and self.posts_frame.current_place.chat_id in chat_ids:
-            self.posts_frame.current_place.messages = []
-            self.posts_frame.set_place(self.posts_frame.current_place)
-        self.places_frame.status_label.configure(text="Выберите чат и нажмите «Открыть» или дважды щёлкните по карточке.")
-        messagebox.showinfo("Остановлено" if stopped else "Готово", "Удалено: %s %s." % (messages(total_deleted), in_chats(len(chat_ids))))
+            count, chats, stopped = msg[1], msg[2], bool(msg[3]) if len(msg) > 3 else False
+        self._apply_deletion("Удаление в выбранных чатах", msg, stopped, {}, len(chats), count)
+
+    def _apply_deletion(self, action, msg, stopped, legacy_map, selected=0, legacy_count=0):
+        if not self._finish_deletion():
+            return
+        report = getattr(msg, "report", None) or {}
+        removed = {cid: set(ids) for cid, ids in report.get("deleted_map", legacy_map).items() if ids}
+        done = sum(len(ids) for ids in removed.values())
+        # Старые сообщения воркера без списка ID не дают оснований очищать весь чат.
+        unknown = report.get("unverified", 0) if report else legacy_count
+        touched = len(set(report.get("attempted_chat_ids", removed)))
+        notes = []
+        if selected:
+            notes.append(f"Начато чатов: {touched} из {selected}. Не начато: {max(0, selected-touched)}.")
+        if report.get("errors"):
+            notes.append(f"Сбоев при чтении или проверке: {report['errors']}.")
+        if stopped or unknown or report.get("failed") or report.get("errors"):
+            notes.append("Неподтверждённые сообщения оставлены в списке. Обновите результаты сканированием.")
+        result = Outcome(action, done, "Удалено", skipped=report.get("skipped", 0),
+                         failed=report.get("failed", 0), unverified=unknown, stopped=stopped,
+                         errors=report.get("errors", 0), note=" ".join(notes))
+        self.log_frame.add(result)
+        if removed:
+            self.places = remove_confirmed(self.places, removed)
+            current = self.posts_frame.current_place
+            if current and current.chat_id in removed:
+                self.posts_frame.remove_deleted_ids(removed[current.chat_id])
+            self.places_frame.set_places(self.places)
+            session = get_current_session()
+            if session:
+                cached = load_places_from_cache(session)
+                if cached:
+                    save_places_to_cache(remove_confirmed(cached, removed), session)
+        self.places_frame.status_label.configure(text=f"{result.status}  ·  {result.summary()}")
+        messagebox.showinfo(result.status, result.summary() + ("\n" + result.note if result.note else ""))
 
     def _handle_export_progress(self, msg):
         if isinstance(msg, ExportProgressMsg):
@@ -853,15 +1037,25 @@ class App:
         else:
             root, manifest = msg[1], msg[2]
             stopped = msg[3] if len(msg) > 3 else False
-        self._operation_running = False
+        if not self._gate.finish("export_chats"):
+            return
         self.places_frame.set_scanning(False)
         self.export_frame.finish_export_progress(stopped)
         total_messages = manifest.get("total_messages", 0)
         total_media = manifest.get("total_media", 0)
-        self.places_frame.status_label.configure(text=f"Экспорт готов: {root}")
-        self.export_frame.status_label.configure(text=f"Экспорт готов: {root}")
+        errors = sum(1 for item in manifest.get("chats", []) if item.get("status") in ("error", "flood_retry", "flood_wait"))
+        title = "Экспорт остановлен" if stopped else "Экспорт с ошибками" if errors else "Экспорт готов"
+        chats = manifest.get("chats", [])
+        completed = sum(1 for c in chats if c.get("status") in ("ok", "done"))
+        self.log_frame.add(Outcome("Экспорт", completed, "Чатов", failed=errors,
+                                   skipped=max(0, self._pending_count - completed - errors), stopped=stopped,
+                                   note=f"Сообщений: {total_messages}. Вложений: {total_media}."))
+        root = personal(root, "Путь скрыт")
+        status = f"{title}  ·  {messages(total_messages)}  ·  {root}"
+        self.places_frame.status_label.configure(text=status)
+        self.export_frame.status_label.configure(text=status)
         messagebox.showinfo(
-            "Остановлено" if stopped else "Экспорт готов",
+            title,
             "Папка: %s\nСообщений: %s\nМедиа: %s" % (root, total_messages, total_media),
         )
 
@@ -883,16 +1077,19 @@ class App:
         else:
             dialogs = msg[1]
             stopped = msg[2] if len(msg) > 2 else False
-        self._operation_running = False
+        if not self._gate.finish("list_export_dialogs"):
+            return
+        self.log_frame.add(Outcome("Загрузка диалогов", len(dialogs), "Чатов", stopped=stopped))
         self.export_frame.set_loading(False)
-        self.export_frame.dialogs = list(dialogs)
+        self.export_frame.set_dialogs(dialogs)
         self.export_frame.status_label.configure(
             text=("Список остановлен." if stopped else "Список загружен.") + f" Диалогов: {len(dialogs)}."
         )
 
     def _handle_user_resolved(self, msg):
         log.debug("Got user_resolved: %s", msg.user.user_id)
-        self.members_frame.set_user(msg.user)
+        if self._gate.finish("resolve_user"):
+            self.members_frame.set_user(msg.user)
 
     def _handle_member_chats_progress(self, msg):
         self.members_frame.update_search_progress(msg.n, msg.total, msg.title)
@@ -902,7 +1099,9 @@ class App:
 
     def _handle_member_chats_done(self, msg):
         log.debug("Got member_chats_done: %s", len(msg.chats))
-        self._operation_running = False
+        if not self._gate.finish("find_user_chats"):
+            return
+        self.log_frame.add(Outcome("Поиск участника", len(msg.chats), "Чатов", stopped=msg.stopped))
         self.members_frame.finish_find_chats(msg.chats, msg.stopped)
 
     def _handle_member_dialogs_progress(self, msg):
@@ -913,7 +1112,9 @@ class App:
 
     def _handle_member_dialogs_done(self, msg):
         log.debug("Got member_dialogs_done: %s", len(msg.dialogs))
-        self._operation_running = False
+        if not self._gate.finish("list_member_chats"):
+            return
+        self.log_frame.add(Outcome("Чаты для приглашения", len(msg.dialogs), "Чатов", stopped=msg.stopped))
         self.members_frame.finish_load_chats(msg.dialogs, msg.stopped)
 
     def _handle_member_action_progress(self, msg):
@@ -921,7 +1122,21 @@ class App:
 
     def _handle_member_action_done(self, msg):
         log.debug("Got member_action_done: %s, %s чатов", msg.action, len(msg.results))
-        self._operation_running = False
+        if self._member_error and not msg.results:
+            self._member_error = False
+            return
+        request, title = {
+            "remove": ("remove_user_from_chats", "Удаление участника"),
+            "add": ("add_user_to_chats", "Приглашение участника"),
+            "unban": ("unban_user_in_chats", "Снятие бана"),
+        }[msg.action]
+        if not self._gate.finish(request):
+            return
+        done = sum(1 for r in msg.results if r.ok)
+        pending = sum(1 for r in msg.results if getattr(r, "unban_pending", False))
+        note = f"Остались блокировки: {pending}. Участники → Снять бан → Показать баны." if pending else ""
+        self.log_frame.add(Outcome(title, done, "Успешно", skipped=max(0, self._pending_count-len(msg.results)),
+                                   failed=len(msg.results)-done, stopped=msg.stopped, note=note))
         self.members_frame.finish_action(msg.action, msg.results, msg.stopped)
 
     def _handle_admins_progress(self, msg):
@@ -932,7 +1147,9 @@ class App:
 
     def _handle_admins_done(self, msg):
         log.debug("Got admins_done: %s человек", len(msg.admins))
-        self._operation_running = False
+        if not self._gate.finish("find_chat_admins"):
+            return
+        self.log_frame.add(Outcome("Поиск администраторов", len(msg.admins), "Найдено", stopped=msg.stopped))
         self.members_frame.finish_admins(msg.admins, msg.stopped)
 
     def _handle_error(self, msg):
@@ -942,6 +1159,25 @@ class App:
             op = msg[1] if len(msg) > 1 else ""
             err = msg[2] if len(msg) > 2 else (msg[1] if len(msg) > 1 else "Неизвестная ошибка")
         log.debug("Got error in %s: %s", op, err)
+        err = personal(err, "Сведения об ошибке скрыты")
+        if op in ("delete_here", "delete_all_no_scan", "delete_all_except", "delete_in_places"):
+            if not self._finish_deletion():
+                return
+        elif not self._gate.finish("switch" if op == "switch_account" else op):
+            return
+        if op in ("remove_user_from_chats", "add_user_to_chats", "unban_user_in_chats"):
+            self._member_error = True
+        if op == "switch_account":
+            self._pending_switch_session = None
+            self._view_owner = get_current_session()
+            self._clear_previous_account()
+            self.sidebar.set_account(self._view_owner)
+            if self._view_owner:
+                self._load_and_show_cache(self._view_owner)
+                self._restore_view()
+            self._update_readiness()
+        self.log_frame.add(Outcome("Ошибка операции", 0, "Подтверждено", failed=1,
+                                   note="Выполнение прервано. Проверьте состояние перед повтором."))
         if op == "scan":
             self.places_frame.set_scanning(False)
             self.places_frame.status_label.configure(text="Ошибка сканирования")
@@ -961,12 +1197,13 @@ class App:
                   "add_user_to_chats", "find_chat_admins", "unban_user_in_chats"):
             self.members_frame.set_busy(False)
             self.members_frame.status_label.configure(text="Ошибка: %s" % err)
-        self._operation_running = False
         messagebox.showerror("Ошибка", err)
 
     def _handle_connection_status(self, msg):
         connected = msg.connected if isinstance(msg, ConnectionStatusMsg) else bool(msg[1])
+        self._connected = bool(connected)
         self.sidebar.set_connection_status(connected)
+        self._update_readiness()
 
     def _handle_flood_wait(self, msg):
         if isinstance(msg, FloodWaitMsg):
@@ -989,13 +1226,23 @@ class App:
     # ------------------------------------------------------------------
 
     def _on_start_scan_hotkey(self):
-        if not self._operation_running and hasattr(self.places_frame, '_start_scan'):
+        if self._active_section == "chats" and not self._operation_running:
             self.places_frame._start_scan()
 
     def _on_escape(self):
-        if self._operation_running:
-            scan_stop_requested.set()
-            scan_paused.clear()
+        if self._operation_running or self._deleting:
+            self._gate.cancel(scan_paused, scan_stop_requested)
+            if self._deleting:
+                self._stop_deletion.configure(state="disabled")
+                self._deletion_status.configure(text="Останавливаю удаление…")
+            return
+        if self._active_section == "posts":
+            if self.posts_frame._expanded:
+                self.posts_frame._toggle_panel()
+            else:
+                self._show_places()
+        elif self._log_visible:
+            self._toggle_log()
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -1037,7 +1284,7 @@ class App:
                 self._tray.notify(
                     "Приложение свёрнуто в трей и продолжает работать в фоне. "
                     "«Открыть» — вернуть окно, «Выход» — закрыть полностью.",
-                    "TG Deleter",
+                    "TG Chat Manager",
                 )
             log.debug("window minimized to tray")
             return
@@ -1071,7 +1318,7 @@ class App:
             self.root.deiconify()
         except Exception:
             pass
-        self.root.title("TG Deleter — закрываюсь…")
+        self.root.title("TG Chat Manager — закрываюсь…")
         if self._worker_thread and self._worker_thread.is_alive():
             self._worker_thread.join(timeout=5.0)
             if self._worker_thread.is_alive():
@@ -1081,6 +1328,7 @@ class App:
 
 
 def run_gui():
+    set_private(read_window(os.path.join(_PROJECT_ROOT, "window_state.json")).get("privacy") is True)
     try:
         log.setLevel(logging.DEBUG)
         log_path = setup_file_logging(_PROJECT_ROOT)

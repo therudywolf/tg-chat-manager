@@ -1,7 +1,8 @@
 
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-# TG Deleter - Desktop utility for managing Telegram messages
+# TG Chat Manager - Telegram messages, members and exports
 # Required Notice: Copyright (c) 2026 Rudy Wolf (https://github.com/therudywolf)
+# Required Notice: Original project: https://github.com/therudywolf/tg-chat-manager
 # Licensed under the PolyForm Noncommercial License 1.0.0; see the LICENSE file.
 
 """
@@ -94,16 +95,14 @@ class TestConfirmDialog:
 
     def test_items_are_listed(self, dialog):
         dlg = dialog(items=["Первый", "Второй", "Третий"])
-        texts = [w.cget("text") for w in dlg.scroll.winfo_children()]
+        texts = dlg.scroll.get("1.0", "end-1c").splitlines()
         assert texts == ["• Первый", "• Второй", "• Третий"]
 
-    def test_long_lists_are_truncated_with_a_tail(self, dialog):
-        import ui.confirm_dialog as module
-
-        dlg = dialog(items=["Чат %s" % i for i in range(module.ITEMS_SHOWN + 5)])
-        texts = [w.cget("text") for w in dlg.scroll.winfo_children()]
-        assert len(texts) == module.ITEMS_SHOWN + 1
-        assert texts[-1] == "…и ещё 5"
+    def test_long_lists_include_every_target(self, dialog):
+        items = [f"Чат {i}" for i in range(500)] + ["[скрыт] " + "Название " * 20 + "(ID 501)"]
+        dlg = dialog(items=items)
+        assert dlg.scroll.get("1.0", "end-1c").splitlines() == [f"• {item}" for item in items]
+        assert dlg.scroll.cget("state") == "disabled"
 
     def test_no_items_no_list(self, dialog):
         assert dialog().scroll is None

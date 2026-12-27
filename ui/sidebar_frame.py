@@ -1,384 +1,378 @@
-
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-# TG Deleter - Desktop utility for managing Telegram messages
+# TG Chat Manager - Telegram messages, members and exports
 # Required Notice: Copyright (c) 2026 Rudy Wolf (https://github.com/therudywolf)
+# Required Notice: Original project: https://github.com/therudywolf/tg-chat-manager
 # Licensed under the PolyForm Noncommercial License 1.0.0; see the LICENSE file.
 
-"""
-Левая панель: аккаунты (список с аватаркой и именем), профиль, навигация, кнопки выхода и кэша.
-"""
+"""Навигация, выбор профиля и управление локальным списком аккаунтов."""
 import os
 import time
-import customtkinter as ctk
-from tkinter import messagebox, simpledialog
-from PIL import Image
+from tkinter import messagebox
 
-from core import get_current_session, get_accounts_list, add_account, remove_account, get_account_profile, get_project_root, set_current_session, get_api_id, get_api_hash
+import customtkinter as ctk
+from PIL import Image, ImageDraw, ImageOps
+
+from core import (
+    add_account, get_account_profile, get_accounts_list, get_api_hash, get_api_id, get_current_session,
+    get_project_root, remove_account, set_current_session,
+)
+from ui import __version__
+from ui.art import icon, signature
 from ui.login_dialog import LoginDialog
-from ui.theme import PAD, PAD_SM, BTN_RADIUS, RADIUS, SIDEBAR_WIDTH, ACCENT, ACCENT_HOVER, SIDEBAR_BG, SIDEBAR_BORDER, ACTIVE_BG, font
-from ui.theme import accent_style, quiet_style, tertiary_style, BTN_NAV, BTN_NAV_HOVER, BTN_TEXT, BTN_TEXT_ON_COLOR
+from ui.privacy import is_private
+from ui.theme import (
+    ACCENT, ACCENT_HOVER, BTN_NAV_HOVER, NAV_INK, NAV_MUTED, SIDEBAR_BG, SIDEBAR_BORDER,
+    SIDEBAR_WIDTH, font,
+)
+from ui.tooltip import bind_tooltip
 
 _PROJECT_ROOT = get_project_root()
-AVATAR_SIZE_SMALL = 36
-ACCOUNTS_MIN_HEIGHT = 112  # список аккаунтов ужимается до двух строк, но не меньше
-LABEL_HEIGHT = 20  # подписи сайдбара ниже 28 по умолчанию: иначе профиль не помещается в 800 px
-NAV_BUTTON_HEIGHT = 32
-ACCOUNT_ROW_STEP = AVATAR_SIZE_SMALL + 8 + 4  # строка аккаунта (44) и отступы по 2 сверху и снизу
-ACCOUNTS_LIST_SLACK = 4  # запас на рамку списка, чтобы последняя строка не обрезалась
+ACCOUNT_STEP = 46
 
 
-def _get_cached_avatar(session_name: str) -> str | None:
-    """Return avatar path if it exists and is less than 24h old."""
-    profile = get_account_profile(session_name)
-    avatar_path = profile.get("avatar_path")
-    if not avatar_path:
+def _get_cached_avatar(session_name):
+    path = get_account_profile(session_name).get("avatar_path")
+    if not path:
         return None
-    if not os.path.isabs(avatar_path):
-        avatar_path = os.path.join(_PROJECT_ROOT, avatar_path)
+    path = os.path.realpath(os.path.join(_PROJECT_ROOT, path))
     try:
-        resolved = os.path.realpath(avatar_path)
-        if not resolved.startswith(os.path.realpath(_PROJECT_ROOT)):
-            return None
+        base = os.path.realpath(_PROJECT_ROOT)
+        if os.path.commonpath((base, path)) == base and time.time() - os.path.getmtime(path) <= 86400:
+            return path
     except (OSError, ValueError):
-        return None
-    if not os.path.isfile(avatar_path):
-        return None
-    age = time.time() - os.path.getmtime(avatar_path)
-    if age > 86400:
-        return None
-    return avatar_path
+        pass
+    return None
 
 
 def _avatar_image(path, size):
-    img = Image.open(path)
-    img.load()
-    return ctk.CTkImage(light_image=img, dark_image=img, size=(size, size))
+    with Image.open(path) as source:
+        image = ImageOps.fit(source.convert("RGBA"), (size * 3, size * 3), method=Image.Resampling.LANCZOS)
+    mask = Image.new("L", image.size)
+    ImageDraw.Draw(mask).ellipse((0, 0, image.width-1, image.height-1), fill=255)
+    image.putalpha(mask)
+    return ctk.CTkImage(light_image=image, size=(size, size))
+
+
+def _short(text, face, width):
+    line = " ".join(text.split())
+    if len(line) <= 40 and face.measure(line) <= width:
+        return line
+    prefix = line[:40]
+    while prefix and face.measure(prefix + "…") > width:
+        prefix = prefix[:-1]
+    return prefix + "…"
 
 
 class SidebarFrame(ctk.CTkFrame):
-    """Левая панель: меню аккаунтов с аватарками, профиль, Чаты, Сбросить кэш, Выйти из аккаунта, Удалить аккаунт, Выход."""
+    can_start = staticmethod(lambda: True)
+    on_toggle_privacy = None
 
-    def __init__(self, parent, on_quit=None, on_switch_account=None, on_show_chats=None, on_show_export=None, on_show_members=None, on_show_settings=None, on_show_log=None, on_clear_cache=None, on_logout=None, **kw):
+    def __init__(self, parent, on_quit=None, on_switch_account=None, on_show_chats=None, on_show_export=None,
+                 on_show_members=None, on_show_settings=None, on_show_log=None, on_clear_cache=None,
+                 on_logout=None, **kw):
         kw.pop("width", None)
-        super().__init__(parent, width=SIDEBAR_WIDTH, fg_color=SIDEBAR_BG, corner_radius=0,
-                         border_width=1, border_color=SIDEBAR_BORDER, **kw)
-        self.pack_propagate(False)
+        super().__init__(parent, width=SIDEBAR_WIDTH, fg_color=SIDEBAR_BG, corner_radius=0, **kw)
         self.grid_propagate(False)
-        self.on_quit = on_quit
-        self.on_switch_account = on_switch_account
-        self.on_show_chats = on_show_chats
-        self.on_show_export = on_show_export
-        self.on_show_members = on_show_members
-        self.on_show_settings = on_show_settings
-        self.on_show_log = on_show_log
-        self.on_clear_cache = on_clear_cache
-        self.on_logout = on_logout
-        self._updating_account = False
-        self._nav_buttons = {}
-        self._log_active = False
-
-        # Колонка на grid: строка со списком аккаунтов растягивается и ужимается, поэтому нижние кнопки
-        # остаются видны при любой высоте окна, а при нехватке места уступает именно список аккаунтов.
         self.grid_columnconfigure(0, weight=1)
-        self._row = 0
+        self.on_switch_account = on_switch_account
+        self.on_show_settings = on_show_settings
+        self._nav_buttons = {}
         self._compact = False
-        self._full_height = None
-        self._placed = []  # (виджет, вертикальные отступы) для расчёта высоты, когда видно всё
+        self._tight = False
+        self._menu_open = False
+        self._profile_data = None
+        self._connected = False
 
-        def place(widget, row_weight=0, minsize=0, **grid):
-            grid.setdefault("sticky", "ew")
-            widget.grid(row=self._row, column=0, **grid)
-            pady = grid.get("pady", 0)
-            self._placed.append((widget, sum(pady) if isinstance(pady, tuple) else 2 * pady))
-            self.grid_rowconfigure(self._row, weight=row_weight, minsize=minsize)
-            self._row += 1
+        brand = ctk.CTkFrame(self, fg_color="transparent")
+        brand.grid(row=0, column=0, sticky="ew", padx=16, pady=(14, 10))
+        ctk.CTkLabel(brand, image=signature(), text="").pack(side="left", padx=(0, 9))
+        product = ctk.CTkFrame(brand, fg_color="transparent")
+        product.pack(side="left")
+        ctk.CTkLabel(product, text="TG Chat Manager", font=font(17, "bold"), anchor="w",
+                     height=23, text_color="#FFFDF7").pack(fill="x")
+        ctk.CTkLabel(product, text=__version__, anchor="w", font=font(11), text_color=NAV_MUTED,
+                     height=17).pack(fill="x")
 
-        place(ctk.CTkLabel(self, text="Аккаунты", font=font(12, "bold"), anchor="w", height=LABEL_HEIGHT), padx=PAD, pady=(PAD, PAD_SM))
-        self.accounts_scroll = ctk.CTkScrollableFrame(self, fg_color="transparent", height=160)
-        # У полосы прокрутки своя высота по умолчанию (200), она не даёт списку стать ниже: обнуляем, высоту
-        # списка задаёт _on_resize.
-        self.accounts_scroll._scrollbar.configure(height=0)
-        place(self.accounts_scroll, sticky="ew", padx=PAD_SM, pady=(0, PAD_SM))
-        btn_row = ctk.CTkFrame(self, fg_color="transparent")
-        place(btn_row, padx=PAD_SM)
-        ctk.CTkButton(btn_row, text="Добавить", command=self._add_account, corner_radius=BTN_RADIUS, height=32, **accent_style(), width=100).pack(side="left", padx=(0, 4))
-        ctk.CTkButton(btn_row, text="Удалить", command=self._remove_selected_account, corner_radius=BTN_RADIUS, height=32, **tertiary_style(), width=70).pack(side="left")
-        self._refresh_accounts_list()
-        self._sep_top = ctk.CTkFrame(self, height=1, fg_color=("gray70", "gray35"))
-        place(self._sep_top, padx=PAD, pady=PAD_SM)
-        self.avatar_frame = ctk.CTkFrame(self, width=64, height=64, corner_radius=32, fg_color=("gray75", "gray30"))
-        self.avatar_frame.pack_propagate(False)
-        place(self.avatar_frame, sticky="", pady=(PAD_SM, PAD_SM))
-        self.avatar_placeholder = ctk.CTkLabel(self.avatar_frame, text="?", font=font(24))
-        self.avatar_placeholder.pack(expand=True)
-        self.name_label = ctk.CTkLabel(self, text="Загрузка…", font=font(14, "bold"), wraplength=SIDEBAR_WIDTH - PAD * 2, height=22)
-        place(self.name_label, padx=PAD, pady=(0, 2))
-        self.username_label = ctk.CTkLabel(self, text="", font=font(12), text_color="gray", wraplength=SIDEBAR_WIDTH - PAD * 2, height=LABEL_HEIGHT)
-        place(self.username_label, padx=PAD, pady=(0, 2))
-        self.phone_label = ctk.CTkLabel(self, text="", font=font(11), text_color="gray", wraplength=SIDEBAR_WIDTH - PAD * 2, height=LABEL_HEIGHT)
-        place(self.phone_label, padx=PAD, pady=(0, 2))
-        self.status_frame = ctk.CTkFrame(self, fg_color="transparent", height=LABEL_HEIGHT)
-        place(self.status_frame, padx=PAD, pady=(0, 2))
-        self.status_dot = ctk.CTkLabel(self.status_frame, text="●", font=font(10), text_color=("gray60", "gray50"), width=16, height=LABEL_HEIGHT)
-        self.status_dot.pack(side="left")
-        self.status_text = ctk.CTkLabel(self.status_frame, text="Не подключён", font=font(11), text_color="gray", height=LABEL_HEIGHT)
-        self.status_text.pack(side="left", padx=(2, 0))
-        self._sep_nav = ctk.CTkFrame(self, height=1, fg_color=("gray70", "gray35"))
-        place(self._sep_nav, padx=PAD, pady=PAD_SM)
-        place(ctk.CTkLabel(self, text="Разделы", font=font(12, "bold"), anchor="w", height=LABEL_HEIGHT), padx=PAD, pady=(0, PAD_SM))
-
-        def nav_button(key, text, command, **extra):
-            btn = ctk.CTkButton(
-                self, text=text, command=command, corner_radius=BTN_RADIUS, height=NAV_BUTTON_HEIGHT, anchor="w",
-                fg_color=extra.pop("fg_color", BTN_NAV),
-                hover_color=extra.pop("hover_color", BTN_NAV_HOVER),
-                text_color=extra.pop("text_color", BTN_TEXT),
-            )
-            place(btn, padx=PAD_SM, pady=2)
+        nav = ctk.CTkFrame(self, fg_color="transparent")
+        nav.grid(row=1, column=0, sticky="ew", padx=12)
+        for key, title, action in (
+            ("chats", "Чаты", on_show_chats), ("export", "Экспорт", on_show_export),
+            ("members", "Участники", on_show_members), ("settings", "Настройки", on_show_settings),
+            ("log", "Результаты и журнал", on_show_log),
+        ):
+            if action is None and key != "chats":
+                continue
+            btn = self._rail_button(nav, key, title, action, height=40)
+            btn.pack(fill="x", pady=2)
             self._nav_buttons[key] = btn
-
-        nav_button("chats", "Чаты", self._on_chats_click, **accent_style())
-        if self.on_show_export:
-            nav_button("export", "Экспорт", self.on_show_export)
-        if self.on_show_members:
-            nav_button("members", "Участники", self.on_show_members)
-        if self.on_show_settings:
-            nav_button("settings", "Настройки", self.on_show_settings)
-        if self.on_show_log:
-            nav_button("log", "Лог", self._on_log_click)
         self.btn_chats = self._nav_buttons["chats"]
+        self.set_active_section("chats")
+        self.privacy_btn = self._rail_button(nav, "shield", "Приватность", self._toggle_privacy, height=36)
+        self.privacy_btn.pack(fill="x", pady=(6, 0))
 
-        # Пустая растягиваемая строка: прижимает нижние кнопки ко дну, когда список короче доступного места.
-        self.grid_rowconfigure(self._row, weight=1)
-        self._row += 1
+        ctk.CTkFrame(self, height=1, fg_color=SIDEBAR_BORDER).grid(row=2, column=0, sticky="ew",
+                                                                   padx=20, pady=10)
+        heading = ctk.CTkFrame(self, fg_color="transparent")
+        heading.grid(row=3, column=0, sticky="ew", padx=(21, 14), pady=(0, 6))
+        ctk.CTkLabel(heading, text="АККАУНТЫ", font=font(11, "bold"), text_color=NAV_MUTED).pack(side="left")
+        self.add_btn = ctk.CTkButton(heading, text="Добавить", image=icon("plus", 15, "white"),
+                                    width=94, height=29, fg_color=BTN_NAV_HOVER, hover_color=ACCENT,
+                                    text_color="#FFFFFF", font=font(12), command=self._add_account)
+        self.add_btn.pack(side="right")
+        self.accounts_scroll = ctk.CTkScrollableFrame(self, fg_color="transparent", corner_radius=0, height=68,
+                                                     scrollbar_button_color="#34517A")
+        self.accounts_scroll._scrollbar.configure(height=0)
+        self.grid_rowconfigure(4, weight=1)
+        self.accounts_scroll.grid(row=4, column=0, sticky="nsew", padx=(12, 4))
         self.bottom = ctk.CTkFrame(self, fg_color="transparent")
-        place(self.bottom, padx=PAD_SM, pady=PAD_SM)
-        if self.on_clear_cache:
-            ctk.CTkButton(self.bottom, text="Сбросить кэш", command=self.on_clear_cache, corner_radius=BTN_RADIUS, height=32, **quiet_style()).pack(fill="x", pady=2)
-        if self.on_logout:
-            ctk.CTkButton(self.bottom, text="Выйти из аккаунта", command=self.on_logout, corner_radius=BTN_RADIUS, height=32, **quiet_style()).pack(fill="x", pady=2)
-        ctk.CTkButton(self.bottom, text="Удалить аккаунт", command=self._remove_current_account, corner_radius=BTN_RADIUS, height=32, **tertiary_style()).pack(fill="x", pady=2)
-        if self.on_quit:
-            ctk.CTkButton(self.bottom, text="Выход", command=self.on_quit, corner_radius=BTN_RADIUS, height=36, **quiet_style()).pack(fill="x", pady=(4, 0))
+        self.bottom.grid(row=5, column=0, sticky="ew", padx=12, pady=(8, 12))
 
-        # В низком окне профиль сворачивается до имени и статуса: нижние кнопки и разделы важнее аватарки.
-        self._compact_widgets = (self._sep_top, self.avatar_frame, self.username_label, self.phone_label)
+        self.profile = ctk.CTkFrame(self.bottom, fg_color=("#0C2A55", "#12233E"), corner_radius=11)
+        self.profile.pack(fill="x", pady=(0, 8))
+        self.profile.columnconfigure(1, weight=1)
+        self.avatar_frame = ctk.CTkFrame(self.profile, width=40, height=40, corner_radius=20, fg_color="transparent")
+        self.avatar_frame.grid(row=0, column=0, rowspan=3, padx=(10, 0), pady=8)
+        self.avatar_frame.grid_propagate(False)
+        self.name_label = ctk.CTkLabel(self.profile, text="Нет аккаунта", text_color="white",
+                                       anchor="w", height=20, font=font(13, "bold"))
+        self.name_label.grid(row=0, column=1, sticky="ew", padx=10, pady=(9, 0))
+        self.username_label = ctk.CTkLabel(self.profile, text="", anchor="w", font=font(12),
+                                           height=17, text_color=NAV_INK)
+        self.username_label.grid(row=1, column=1, sticky="ew", padx=10)
+        self.phone_label = ctk.CTkLabel(self.profile, text="", anchor="w", font=font(11),
+                                        height=17, text_color=NAV_MUTED)
+        self.phone_label.grid(row=2, column=1, sticky="ew", padx=10)
+        self.status_text = ctk.CTkLabel(self.profile, text="", anchor="w", font=font(12), height=19)
+        self.status_text.grid(row=3, column=0, columnspan=2, sticky="ew", padx=12, pady=(4, 9))
+
+        self.options = ctk.CTkFrame(self.bottom, fg_color="transparent")
+        for glyph, label, action in (
+            ("refresh", "Сбросить кэш", on_clear_cache), ("logout", "Выйти из аккаунта", on_logout),
+        ):
+            if action:
+                self._rail_button(self.options, glyph, label, lambda fn=action: self._run_action(fn),
+                                  height=31).pack(fill="x", pady=1)
+        self._rail_button(self.options, "minus", "Убрать из списка", self._remove_current_account,
+                          height=31).pack(fill="x", pady=1)
+        self.manage_btn = self._rail_button(self.bottom, "more", "Аккаунт и кэш", self._toggle_options, height=34)
+        self.manage_btn.pack(fill="x")
+        if on_quit:
+            self._rail_button(self.bottom, "power", "Выход", on_quit, height=34).pack(fill="x")
+        self.refresh_privacy()
         self.bind("<Configure>", self._on_resize, add="+")
 
-    def _on_resize(self, event=None):
-        """Раскладка по высоте: список аккаунтов занимает ровно столько, сколько нужно его строкам.
+    def _toggle_privacy(self):
+        if self.on_toggle_privacy:
+            self.on_toggle_privacy()
 
-        Остальные блоки имеют фиксированную высоту. Список получает оставшееся место, но не больше своих
-        строк и не меньше минимума (две строки); дальше он прокручивается. Если и минимум не помещается,
-        профиль сворачивается до имени и статуса: нижние кнопки и разделы важнее аватарки.
-        Считаем каждый раз, потому что подписи профиля меняют высоту, когда приходят данные аккаунта.
-        """
-        scale = self._apply_widget_scaling
+    def refresh_privacy(self):
+        private = is_private()
+        self.privacy_btn.configure(
+            text="Приватность включена" if private else "Приватность выкл.",
+            fg_color=ACCENT if private else BTN_NAV_HOVER,
+            hover_color=ACCENT_HOVER if private else ACCENT,
+            text_color="white",
+        )
+        self._refresh_accounts_list()
+        self._render_profile()
+        for child in self.winfo_toplevel().winfo_children():
+            if isinstance(child, LoginDialog):
+                child.refresh_privacy()
 
-        def others(with_profile):
-            return sum(
-                widget.winfo_reqheight() + scale(pad)
-                for widget, pad in self._placed
-                if widget is not self.accounts_scroll and (with_profile or widget not in self._compact_widgets)
-            )
+    def _allowed(self):
+        if is_private():
+            messagebox.showinfo("Приватность", "Чтобы управлять аккаунтами и кэшем, выключите «Приватность».",
+                                parent=self.winfo_toplevel())
+            return False
+        if not self.can_start():
+            messagebox.showinfo("Аккаунты", "Сначала завершите текущую операцию.", parent=self.winfo_toplevel())
+            return False
+        return True
 
-        # Внешняя рамка списка выше холста внутри на свои отступы: учитываем их в высоте списка.
-        frame_extra = self.accounts_scroll._parent_frame.winfo_reqheight() - self.accounts_scroll._parent_canvas.winfo_reqheight()
-        rows = max(1, len(self.accounts_scroll.winfo_children()))
-        need = scale(rows * ACCOUNT_ROW_STEP + ACCOUNTS_LIST_SLACK)
-        floor = min(need, scale(ACCOUNTS_MIN_HEIGHT))
-        height = self.winfo_height()
-        self._full_height = others(True) + frame_extra + floor
-        compact = height < self._full_height
-        if compact != self._compact:
-            self._compact = compact
-            for widget in self._compact_widgets:
-                if compact:
-                    widget.grid_remove()
-                else:
-                    widget.grid()
-        room = height - others(not compact) - frame_extra
-        target = max(floor, min(need, room))
-        self.accounts_scroll.configure(height=round(self._reverse_widget_scaling(target)))
+    def _run_action(self, action):
+        if self._allowed():
+            action()
 
-    def _on_chats_click(self):
-        if self.on_show_chats:
-            self.on_show_chats()
+    @staticmethod
+    def _rail_button(parent, glyph, label, action, height):
+        return ctk.CTkButton(
+            parent, text=label, command=action, image=icon(glyph, 18, "nav"), anchor="w",
+            border_spacing=10 if height == 40 else 6, height=height, font=font(14 if height == 40 else 13),
+            fg_color=SIDEBAR_BG, hover_color=BTN_NAV_HOVER, text_color=NAV_INK,
+        )
 
-    def _on_log_click(self):
-        self._log_active = not self._log_active
-        if "log" in self._nav_buttons:
-            btn = self._nav_buttons["log"]
-            if self._log_active:
-                btn.configure(fg_color=ACTIVE_BG, hover_color=ACCENT_HOVER, text_color=BTN_TEXT_ON_COLOR)
-            else:
-                btn.configure(fg_color=BTN_NAV, hover_color=BTN_NAV_HOVER, text_color=BTN_TEXT)
-        if self.on_show_log:
-            self.on_show_log()
-
-    def set_connection_status(self, connected: bool):
-        """Update the connection indicator dot and text."""
-        if connected:
-            self.status_dot.configure(text_color=("#00C853", "#00E676"))
-            self.status_text.configure(text="Подключён")
+    def _toggle_options(self):
+        self._menu_open = not self._menu_open
+        if self._menu_open:
+            self.profile.pack_forget()
+            self.options.pack(before=self.manage_btn, fill="x", pady=(0, 4))
         else:
-            self.status_dot.configure(text_color=("gray60", "gray50"))
-            self.status_text.configure(text="Не подключён")
+            self.options.pack_forget()
+            self.profile.pack(before=self.manage_btn, fill="x", pady=(0, 8))
+        self.manage_btn.configure(fg_color=BTN_NAV_HOVER if self._menu_open else SIDEBAR_BG)
+        self._on_resize()
+
+    def _on_resize(self, event=None):
+        tight = self.winfo_height() < self._apply_widget_scaling(620)
+        if self._tight != tight:
+            self._tight = tight
+            for button in self._nav_buttons.values():
+                button.configure(height=30 if tight else 40, border_spacing=5 if tight else 10)
+        compact = self.winfo_height() < self._apply_widget_scaling(722) or self._menu_open
+        if self._compact != compact:
+            self._compact = compact
+            for w in (self.avatar_frame, self.username_label, self.phone_label):
+                w.grid_remove() if compact else w.grid()
+
+    def set_connection_status(self, connected):
+        self._connected = connected
+        if is_private():
+            self.status_text.configure(text="Данные скрыты", text_color=NAV_MUTED)
+            return
+        self.status_text.configure(text="●  Подключён" if connected else "○  Не подключён",
+                                   text_color="#71E6C6" if connected else NAV_MUTED)
 
     def set_active_section(self, key):
         for section, btn in self._nav_buttons.items():
-            if not btn.winfo_exists():
-                continue
-            if section == "log":
-                continue
-            if section == key:
-                btn.configure(fg_color=ACTIVE_BG, hover_color=ACCENT_HOVER, text_color=BTN_TEXT_ON_COLOR)
-            else:
-                btn.configure(fg_color=BTN_NAV, hover_color=BTN_NAV_HOVER, text_color=BTN_TEXT)
+            active = section == key
+            btn.configure(fg_color=ACCENT if active else SIDEBAR_BG,
+                          hover_color=ACCENT_HOVER if active else BTN_NAV_HOVER,
+                          image=icon(section, 18, "white" if active else "nav"),
+                          text_color="#FFFFFF" if active else NAV_INK, font=font(14, "bold" if active else "normal"))
 
     def _refresh_accounts_list(self):
-        for w in self.accounts_scroll.winfo_children():
-            w.destroy()
+        for widget in self.accounts_scroll.winfo_children():
+            widget.destroy()
+        if is_private():
+            ctk.CTkLabel(self.accounts_scroll, text="Список аккаунтов скрыт", text_color=NAV_MUTED,
+                         font=font(12)).pack(anchor="w", padx=9, pady=8)
+            return
         current = get_current_session()
-        for session_name in get_accounts_list():
-            profile = get_account_profile(session_name)
-            display_name = (profile.get("display_name") or "").strip() or (profile.get("username") and f"@{profile.get('username')}") or session_name[:20] + ("…" if len(session_name) > 20 else "")
-            avatar_path = _get_cached_avatar(session_name)
-            is_current = session_name == current
-            row = ctk.CTkFrame(self.accounts_scroll, fg_color=(ACCENT, ACCENT) if is_current else ("gray78", "gray28"), corner_radius=RADIUS, height=AVATAR_SIZE_SMALL + 8, cursor="hand2")
+        accounts = get_accounts_list()
+        if not accounts:
+            label = ctk.CTkLabel(self.accounts_scroll, text="Добавьте аккаунт, чтобы\nзагрузить список чатов.",
+                                 text_color=NAV_MUTED, font=font(12), justify="left", anchor="w")
+            label.pack(anchor="w", padx=9, pady=8)
+        for session in accounts:
+            profile = get_account_profile(session)
+            name = profile.get("display_name") or profile.get("username") or session
+            active = session == current
+            row = ctk.CTkFrame(self.accounts_scroll, height=ACCOUNT_STEP-4, cursor="hand2",
+                               fg_color=BTN_NAV_HOVER if active else SIDEBAR_BG, corner_radius=9)
             row.pack_propagate(False)
             row.pack(fill="x", pady=2)
-            avatar_canvas = ctk.CTkFrame(row, width=AVATAR_SIZE_SMALL, height=AVATAR_SIZE_SMALL, corner_radius=AVATAR_SIZE_SMALL // 2, fg_color=("gray70", "gray35"))
-            avatar_canvas.pack_propagate(False)
-            avatar_canvas.pack(side="left", padx=PAD_SM, pady=4)
-            if avatar_path and os.path.isfile(avatar_path):
-                try:
-                    img = _avatar_image(avatar_path, AVATAR_SIZE_SMALL)
-                    lbl = ctk.CTkLabel(avatar_canvas, text="", image=img)
-                    lbl.image = img
-                    lbl.pack(expand=True)
-                except Exception:
-                    pl = ctk.CTkLabel(avatar_canvas, text=(display_name[0].upper() if display_name and display_name != "?" else "?"), font=font(14))
-                    pl.pack(expand=True)
-            else:
-                pl = ctk.CTkLabel(avatar_canvas, text=(display_name[0].upper() if display_name and display_name != "?" else "?"), font=font(14))
-                pl.pack(expand=True)
-            text_label = ctk.CTkLabel(row, text=display_name[:24] + ("…" if len(display_name) > 24 else ""), anchor="w", font=font(12))
-            text_label.pack(side="left", fill="x", expand=True, padx=(0, PAD_SM))
-            row.bind("<Button-1>", lambda e, n=session_name: self._on_account_click(n))
-            text_label.bind("<Button-1>", lambda e, n=session_name: self._on_account_click(n))
-            del_btn = ctk.CTkButton(row, text="×", width=28, height=28, corner_radius=BTN_RADIUS, command=lambda n=session_name: self._remove_account(n), **tertiary_style())
-            del_btn.pack(side="right", padx=2, pady=4)
-            del_btn.bind("<Button-1>", lambda e: "break")
-            row.session_name = session_name
-        self.after_idle(self._on_resize)
+            image = self._get_avatar(_get_cached_avatar(session), 30)
+            avatar = ctk.CTkLabel(row, text="" if image else name.strip()[:1].upper(), image=image, width=30, height=30,
+                                  corner_radius=0 if image else 8, text_color="white",
+                                  fg_color="transparent" if image else "#325FBD", font=font(13, "bold"))
+            avatar.pack(side="left", padx=(8, 9))
+            if active:
+                tick = ctk.CTkLabel(row, text="", image=icon("check", 16, "white"), width=18)
+                tick.pack(side="right", padx=(0, 9))
+            face = font(13, "bold" if active else "normal")
+            label = ctk.CTkLabel(row, text=_short(name, face, 120 if active else 146), font=face,
+                                 anchor="w", text_color="white" if active else NAV_INK)
+            label.pack(side="left", fill="x", expand=True, padx=(0, 5))
+            bind_tooltip(label, f"{name} · {session}")
+            for child in (row, label, avatar):
+                child.bind("<Button-1>", lambda _, s=session: self._on_account_click(s))
+            row.session_name = session
 
     def _remove_current_account(self):
-        """Удалить текущий аккаунт из списка (с подтверждением по display_name)."""
+        if not self._allowed():
+            return
         current = get_current_session()
         if not current:
             messagebox.showinfo("Аккаунты", "Нет выбранного аккаунта.")
             return
         profile = get_account_profile(current)
-        display_name = (profile.get("display_name") or "").strip() or current
-        if not messagebox.askyesno("Удалить аккаунт", f'Удалить аккаунт «{display_name}» из списка? Файл сессии не удаляется.'):
+        name = _short(profile.get("display_name") or current, font(13), 340)
+        if not messagebox.askyesno("Убрать из списка", f"Убрать «{name}» из списка на этом компьютере?\n"
+                                    "Файл сессии сохранится. Аккаунт Telegram и переписка останутся на месте.",
+                                    parent=self.winfo_toplevel(), default="no"):
             return
-        self._remove_account(current)
-
-    def _on_account_click(self, session_name):
-        if self._updating_account or not self.on_switch_account:
+        if not self._allowed() or get_current_session() != current:
             return
-        if (session_name or "").strip() != get_current_session():
-            self.on_switch_account((session_name or "").strip())
-
-    def _add_account(self):
-        api_id = get_api_id()
-        api_hash = get_api_hash()
-        if not api_id or not api_hash:
-            messagebox.showwarning("Аккаунт", "Сначала введите API ID и API Hash в разделе Настройки.", parent=self.winfo_toplevel())
+        if not remove_account(current):
+            messagebox.showwarning("Аккаунты", "Не удалось убрать аккаунт из списка.", parent=self.winfo_toplevel())
             return
-        LoginDialog(
-            self.winfo_toplevel(),
-            api_id=api_id,
-            api_hash=api_hash,
-            on_success=self._on_login_success,
-        )
-
-    def _on_login_success(self, session_name: str):
-        """Вызывается из LoginDialog после успешной авторизации."""
-        add_account(session_name)
-        set_current_session(session_name)
+        remaining = get_accounts_list()
         self._refresh_accounts_list()
+        if not remaining:
+            self.update_profile(None)
+        self._switch_account(remaining[0] if remaining else "")
+
+    def _switch_account(self, session_name):
+        if not self._allowed():
+            return
         if self.on_switch_account:
             self.on_switch_account(session_name)
+        else:
+            set_current_session(session_name or None)
+            self._refresh_accounts_list()
 
-    def _remove_selected_account(self):
-        accounts = get_accounts_list()
-        if len(accounts) == 0:
-            messagebox.showinfo("Аккаунты", "Нет аккаунтов для удаления.")
-            return
-        name = simpledialog.askstring("Удалить аккаунт", "Имя сессии для удаления из списка:", initialvalue=get_current_session() or (accounts[0] if accounts else ""), parent=self.winfo_toplevel())
-        if name and name.strip():
-            self._remove_account(name.strip())
+    def _on_account_click(self, session_name):
+        if self.on_switch_account and session_name != get_current_session():
+            self._switch_account(session_name)
 
-    def _remove_account(self, session_name):
-        if session_name not in get_accounts_list():
+    def _add_account(self):
+        if not self._allowed():
             return
-        was_current = get_current_session() == session_name
-        remove_account(session_name)
-        if was_current:
-            next_list = get_accounts_list()
-            next_session = next_list[0] if next_list else None
-            set_current_session(next_session)
+        if not get_api_id() or not get_api_hash():
+            if self.on_show_settings:
+                self.on_show_settings()
+            messagebox.showinfo("Первый вход", "Сначала укажите API ID и API Hash в настройках и сохраните их.",
+                                parent=self.winfo_toplevel())
+            return
+        LoginDialog(self.winfo_toplevel(), api_id=get_api_id(), api_hash=get_api_hash(),
+                    on_success=self._on_login_success, can_start=self.can_start)
+
+    def _on_login_success(self, session_name):
+        if not self._allowed():
+            return
+        if not add_account(session_name):
+            messagebox.showwarning("Аккаунты", "Не удалось добавить аккаунт.", parent=self.winfo_toplevel())
+            return
         self._refresh_accounts_list()
-        if not get_accounts_list():
-            self.update_profile(None, None)
-        elif was_current and self.on_switch_account:
-            self.on_switch_account(get_current_session())
+        self._switch_account(session_name)
 
     def set_account(self, session_name):
-        self._updating_account = True
-        try:
-            self._refresh_accounts_list()
-        finally:
-            self._updating_account = False
+        self._refresh_accounts_list()
+
+    @staticmethod
+    def _get_avatar(path, size):
+        if path:
+            try:
+                return _avatar_image(path, size)
+            except (OSError, ValueError):
+                pass
+        return None
 
     def update_profile(self, me_dict, session=None):
-        """Обновить блок профиля из словаря get_me."""
-        self.after_idle(self._on_resize)  # подписи меняют высоту: пересчитать, помещается ли профиль целиком
         if session is not None:
             self.set_account(session)
-        for w in self.avatar_frame.winfo_children():
-            w.destroy()
-        avatar_path = (me_dict or {}).get("avatar_path") if me_dict else None
-        if avatar_path and os.path.isfile(avatar_path):
-            try:
-                img = _avatar_image(avatar_path, 64)
-                lbl = ctk.CTkLabel(self.avatar_frame, text="", image=img)
-                lbl.image = img
-                lbl.pack(expand=True)
-            except Exception:
-                self.avatar_placeholder = ctk.CTkLabel(self.avatar_frame, text="?", font=font(24))
-                self.avatar_placeholder.pack(expand=True)
-        else:
-            self.avatar_placeholder = ctk.CTkLabel(self.avatar_frame, text="?", font=font(24))
-            self.avatar_placeholder.pack(expand=True)
-        if not me_dict:
-            self.name_label.configure(
-                text="Добавьте аккаунт" if not get_accounts_list() else "Не в сети"
-            )
+        self._profile_data = me_dict
+        self._connected = bool(me_dict)
+        self._render_profile()
+
+    def _render_profile(self):
+        for widget in self.avatar_frame.winfo_children():
+            widget.destroy()
+        self.set_connection_status(self._connected)
+        if is_private():
+            self.name_label.configure(text="Профиль скрыт")
             self.username_label.configure(text="")
             self.phone_label.configure(text="")
-            self.set_connection_status(False)
             return
-        first = (me_dict.get("first_name") or "").strip()
-        last = (me_dict.get("last_name") or "").strip()
-        name = f"{first} {last}".strip() or "Без имени"
-        self.name_label.configure(text=name)
-        username = me_dict.get("username")
-        self.username_label.configure(text=f"@{username}" if username else "")
-        phone = me_dict.get("phone_number") or ""
-        if len(phone) > 6:
-            phone = phone[:4] + "*" * (len(phone) - 6) + phone[-2:]
-        self.phone_label.configure(text=phone)
-        self.set_connection_status(True)
+        data = self._profile_data or {}
+        name = " ".join(str(data.get(k) or "").strip() for k in ("first_name", "last_name")).strip()
+        name = name or get_current_session() or "Нет аккаунта"
+        img = self._get_avatar(data.get("avatar_path"), 40)
+        ctk.CTkLabel(self.avatar_frame, text="" if img else name[:1].upper() if data else "",
+                     image=img or (None if data else icon("user", 22, "white")),
+                     font=font(16, "bold"), text_color="white").place(relx=0.5, rely=0.5, anchor="center")
+        self.name_label.configure(text=_short(name, self.name_label.cget("font"), 140))
+        username = data.get("username")
+        self.username_label.configure(text=_short(f"@{username}", self.username_label.cget("font"), 140) if username else "")
+        phone = data.get("phone_number") or ""
+        self.phone_label.configure(text=phone[:4] + " ···· " + phone[-2:] if len(phone) > 6 else "")

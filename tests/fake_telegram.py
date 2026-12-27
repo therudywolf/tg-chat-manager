@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-# TG Deleter - Desktop utility for managing Telegram messages
+# TG Chat Manager - Telegram messages, members and exports
 # Required Notice: Copyright (c) 2026 Rudy Wolf (https://github.com/therudywolf)
+# Required Notice: Original project: https://github.com/therudywolf/tg-chat-manager
 # Licensed under the PolyForm Noncommercial License 1.0.0; see the LICENSE file.
 
 """
@@ -11,8 +12,9 @@
 запрос на вызов. Время модельное: latency секунд на запрос, никто не спит.
 """
 from collections import Counter
+from types import SimpleNamespace
 
-from pyrogram.errors import FloodWait
+from core import FloodWait
 
 PAGE = 100
 
@@ -71,6 +73,7 @@ class FakeTelegram:
         self.search_error = None    # исключение, которое бросает поиск
         self.search_flood = []      # секунды FloodWait для ближайших запросов поиска
         self.delete_flood = []      # секунды FloodWait для ближайших вызовов удаления
+        self.read_flood = []        # повторы проверки ID
         self.after_delete = None    # колбэк после успешного вызова удаления
 
     def add_chat(self, chat_id, title, chat_type, messages):
@@ -95,6 +98,8 @@ class FakeTelegram:
     def get_chat_history(self, chat_id, limit=0, offset=0, **kw):
         async def gen():
             messages = self.history[chat_id]
+            if kw.get("offset_id"):
+                messages = [m for m in messages if m.id < kw["offset_id"]]
             total = min(limit or len(messages), len(messages))
             for i in range(total):
                 if i % PAGE == 0:
@@ -134,8 +139,11 @@ class FakeTelegram:
 
     async def get_messages(self, chat_id, message_ids):
         self._request("get_messages")
+        if self.read_flood:
+            raise FloodWait(value=self.read_flood.pop(0))
         by_id = {m.id: m for m in self.history[chat_id]}
-        return [by_id[i] for i in message_ids if i in by_id]
+        # Как Pyrogram: MessageEmpty с соответствующим ID вместо исчезнувшего сообщения.
+        return [by_id.get(i) or SimpleNamespace(id=i, empty=True) for i in message_ids]
 
     # --- удаление ---
 

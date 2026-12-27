@@ -1,13 +1,16 @@
 
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-# TG Deleter - Desktop utility for managing Telegram messages
+# TG Chat Manager - Telegram messages, members and exports
 # Required Notice: Copyright (c) 2026 Rudy Wolf (https://github.com/therudywolf)
+# Required Notice: Original project: https://github.com/therudywolf/tg-chat-manager
 # Licensed under the PolyForm Noncommercial License 1.0.0; see the LICENSE file.
 
 """
 Простой всплывающий tooltip по наведению мыши (Enter/Leave).
 """
 import customtkinter as ctk
+
+from ui.theme import INK, SURFACE, font
 
 
 def bind_tooltip(widget, text: str, delay_ms: int = 500):
@@ -21,14 +24,14 @@ def bind_tooltip(widget, text: str, delay_ms: int = 500):
         if tw[0] is not None:
             return
         root = widget.winfo_toplevel()
-        tw[0] = ctk.CTkToplevel(root)
+        tw[0] = ctk.CTkToplevel(root, fg_color=INK)
         tw[0].withdraw()
         tw[0].overrideredirect(True)
         tw[0].attributes("-topmost", True)
         lbl = ctk.CTkLabel(
-            tw[0], text=text, font=ctk.CTkFont(size=12),
-            fg_color=("gray20", "gray85"), corner_radius=6,
-            padx=8, pady=6, wraplength=280,
+            tw[0], text=text, font=font(13), justify="left",
+            fg_color=INK, text_color=SURFACE, corner_radius=0,
+            padx=12, pady=8, wraplength=310,
         )
         lbl.pack()
         tw[0].update_idletasks()

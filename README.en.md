@@ -1,85 +1,143 @@
 # TG Chat Manager
 
-[Русский](README.md) · **English**
+[Русский](README.md) · **English** · [Sign in](#first-sign-in) · [Search & export](#search-review-and-export) · [Credit](#licence)
 
 <p align="center">
   <img src="docs/readme/cover.en.webp" width="720" alt="TG Chat Manager · select messages and export a chat">
 </p>
 
-[![Release](https://img.shields.io/github/v/release/therudywolf/tg-deleter?include_prereleases)](https://github.com/therudywolf/tg-deleter/releases/latest)
-[![Tests](https://github.com/therudywolf/tg-deleter/actions/workflows/tests.yml/badge.svg)](https://github.com/therudywolf/tg-deleter/actions/workflows/tests.yml)
+[![Release](https://img.shields.io/github/v/release/therudywolf/tg-chat-manager?include_prereleases)](https://github.com/therudywolf/tg-chat-manager/releases/tag/v0.9.0-beta.4)
+[![Tests](https://github.com/therudywolf/tg-chat-manager/actions/workflows/tests.yml/badge.svg)](https://github.com/therudywolf/tg-chat-manager/actions/workflows/tests.yml)
 [![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/license-PolyForm%20NC%201.0.0-orange)](LICENSE)
 ![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4)
 
-A Windows app for your own Telegram accounts: it deletes your messages, removes a person from the chats you share, and saves chats to disk. It runs on your PC and talks only to Telegram. The interface is in Russian.
+Use TG Chat Manager to find and delete your own Telegram messages, manage members and save conversations with attachments to disk. It supports multiple accounts on Windows 10 and 11. The interface is in Russian.
 
-![Main window: the chats where the scan found your messages](docs/img/main.png)
+![Chats where the scan found your messages](docs/img/main.png)
 
-## Download
+[Light theme](docs/img/main-light.png) · [Settings](docs/img/preferences.png) · [Review deletion](docs/img/actions.png)
 
-1. Download [`TGDeleter.exe`](https://github.com/therudywolf/tg-deleter/releases/latest/download/TGDeleter.exe): one file, about 24 MB, nothing to install. Put it in a folder you can write to: the program keeps its config, sessions and log next to itself.
-2. Create your own app at <https://my.telegram.org/apps> and copy its `api_id` and `api_hash`. The program has no keys of its own.
-3. Start it, open «Настройки» (Settings), paste both values and press «Сохранить» (Save). Then add an account in the sidebar: phone, code, and the 2FA password if you have one.
+## First sign-in
 
-The file is not code-signed, so SmartScreen or an antivirus may warn; the SHA-256 sum is next to it in the [release](https://github.com/therudywolf/tg-deleter/releases/latest). This is a beta: the new scan was tested against a fake Telegram client, not yet against a live account.
+**[Download TG Chat Manager 0.9.0-beta.4 for Windows 10 and 11 (x64)](https://github.com/therudywolf/tg-chat-manager/releases/download/v0.9.0-beta.4/TGChatManager-0.9.0-beta.4-windows-x64.zip)** · [Terms and SHA-256](https://github.com/therudywolf/tg-chat-manager/releases/tag/v0.9.0-beta.4)
 
-## What it does
+1. Compare the ZIP's SHA-256 checksum with the release page. Extract the archive to a private, writable folder. Review the [Windows build terms](docs/licenses/WINDOWS.txt). If you agree, run `TGChatManager.exe`. No installer is needed. Windows may warn because the executables are unsigned.
+2. Create an app at [my.telegram.org/apps](https://my.telegram.org/apps). Start TG Chat Manager, enter your `api_id` and `api_hash` during setup or in “Настройки” (Settings) and press “Сохранить” (Save).
+3. Add an account in the sidebar. Enter your phone number, login code and two-step verification password if enabled.
 
-- **Scan.** Finds the chats where you wrote something, however deep: in groups and private chats Telegram's own search picks out your messages by sender, so they are found under thousands of other people's.
-- **Delete.** Selected messages, a whole chat, every scanned chat, or straight away without a scan. Filters by text and by date. Before each batch the program checks again that the messages are yours.
-- **Members.** Finds a person and removes them from every chat you share, with or without a ban; lifts your bans; adds them to the chats you tick. Where you lack the rights, it lists the admins who have them.
-- **Export.** Chats are written to disk as they are read: `messages.jsonl`, `messages.html` and `media/`, several chats in parallel.
-- **Several accounts** in one window, each with its own cache and ban journal.
-- **Pause and Stop** in every long run, a FloodWait countdown, tray mode, dark and light themes.
-- **Terminal.** One chat can be cleaned from the command line, in Docker too.
+**Keep the app folder private.** It contains `api_config.json` with credentials in plain text, sessions and a log. A `.session` file grants account access. If one leaks, end that session in Telegram under Settings → Devices. [Files to protect](SECURITY.md).
 
-| Messages of a chat | Members |
+## Search, review and export
+
+Press “Сканировать” (Scan) or `Ctrl+S`. The scan covers current dialogs of the selected types. In groups and private chats, Telegram searches by sender. **An empty result ends the general scan for that chat** without a history check. For broadcast channels or when search is unavailable, the app reads history from newest to oldest.
+
+- At N = 10 (default) or 50, the scan keeps up to N of your messages per chat. When reading history, it checks at most the latest `max(100, 15*N)` messages **from all senders** - 150 or 750 respectively. Older messages can be missed.
+- “Без ограничения” (Unlimited) removes N. If set, `scan_limit` in Settings still caps the number of search results or history entries read per chat. Leave it blank to remove that cap.
+- The single-chat CLI scan also checks history if search fails or no messages pass the authorship check. Both checks use `scan_limit`.
+
+Open “Параметры” (Scan options) to set the chat types and depth. Search the loaded results by name or exact chat ID with `Ctrl+F`. Press Enter to open the first match, or use the arrow in a row. Checkboxes select chats for batch actions. “Отмеченные” (Checked) shows the whole selection across filters. “Снять все” (Clear all) also clears hidden selections.
+
+On the Chats screen, CSV saves chat names, IDs, types and counts. **JSON includes message previews for all loaded chats, even hidden ones.** In an open chat, CSV and JSON both save the entire loaded scan for that chat, regardless of search or checkboxes.
+
+In an open chat, search checks previews (the first 50 characters of text or caption). Scroll through all matches. Changing the query clears message checkboxes. In Chats and Messages, selecting visible items includes rows whose center is on screen. Export and Members use pages of 40 rows for long lists.
+
+In “Экспорт” (Export), select chats and optionally enable “Скачивать вложения” (Download attachments). Check the per-chat limit in Settings (`export_message_limit`, blank for all available history), then press “Экспортировать выбранные” (Export selected). The app reads accessible history **from all senders** without a prior scan. Scan results, text search and deletion dates do not restrict it.
+
+Each new `TG_Chat_Manager_export_<session>_<time>/` folder contains a shared `manifest.json`. Each chat has `messages.html` for the browser and `messages.jsonl` with one record per message. Attachments go into `media/`. Existing `TG_Deleter_export_*` archives stay in place.
+
+| Chat messages | Members |
 |---|---|
-| ![An open chat: your messages, text search, date range and the delete buttons](docs/img/messages.png) | ![The «Участники» screen: the chats shared with a person and what can be done in each](docs/img/members.png) |
+| ![Search and date range in a chat](docs/img/messages.png) | ![Shared chats and available actions](docs/img/members.png) |
 | **Export** | **Confirmation** |
-| ![The export screen: chosen chats, media kinds, a run in progress](docs/img/export.png) | ![Confirmation with the list of chats the run will touch](docs/img/confirm.png) |
+| ![Selected chats, attachment types and export progress](docs/img/export.png) | ![Confirming an action in multiple chats](docs/img/confirm.png) |
 
-Before every run that deletes or bans, the program shows the list of chats it will touch. The accounts and chats in the pictures are invented. Each mode in detail: [docs/GUIDE.en.md](docs/GUIDE.en.md).
+The screenshots use fictional accounts and chats. This is a beta. The new scan has been tested with a simulated Telegram client. Verification with a live account is still pending.
 
-## What is not here
+## Deleting messages
 
-- **Keys.** The repository and the `.exe` carry no `api_id` or `api_hash`. You enter your own; they are saved to `api_config.json` next to the program, in plain text.
-- **Telemetry.** The program talks only to Telegram. A `t.me` link is handed to your browser or Telegram client.
-- **Your data in git.** Everything the program writes next to itself is listed in `.gitignore`; the file list is in [SECURITY.md](SECURITY.md).
+**Deleted messages cannot be restored.** Stopping leaves completed actions in place. Check the account and chats before confirming. If you need a readable copy, export it first and open it to verify the contents.
 
-A `.session` file is a login: whoever has it controls the account. If one leaks, end that session in Telegram (Settings, Devices).
+In a chat, choose “Другие действия” (More actions), pick one of the first four modes below, then choose “Проверить удаление” (Review deletion). Review the scope before confirming. The last action appears on the Chats screen when you check at least one chat.
 
-## Use with care
+| Button | Which of your messages it affects |
+|---|---|
+| Удалить выбранные (Delete selected) | Only checked messages in the open chat that fall within the date range. |
+| Удалить всё здесь (Delete all here) | All loaded scan results in the open chat within the date range, including rows hidden by text search or outside the current view. |
+| Удалить кроме этого (Delete except here) | All loaded scan results in every other chat, even unchecked or filtered-out chats. The open chat stays intact. |
+| Без скана (Without scan) | All your accessible messages in the open chat, including those outside the scan. |
+| Удалить в выбранных чатах (Delete in selected chats) | The same no-scan operation in **every checked chat**, even those hidden by filters. “Снять с видимых” (Clear visible) keeps hidden selections. Check rows marked `[скрыт]` (hidden) before confirming. |
 
-Deleted messages cannot be restored. Telegram may limit an account that invites people in bulk, and a person can be added only if their privacy settings allow it. The program asks for confirmation and spaces its requests, but the account stays your responsibility. Follow Telegram's [API Terms of Service](https://core.telegram.org/api/terms). The project is not affiliated with Telegram.
+Dates (`YYYY-MM-DD`) include both endpoints and apply only to the first two buttons. Blank fields leave the range open. When deleting scan results, the app rechecks authorship before each batch.
+
+The last two buttons delete as they search, without a preview list. **If a chat contains 102 of your messages and the scan showed 10, all 102 can be deleted.** Text search, dates, message checkboxes and scan depth do not limit deletion. If search is unavailable or **the first page is empty**, the app checks history. Only this history check uses `scan_limit`.
+
+![Two chats selected. The second is hidden by a filter and still included in the operation](docs/img/delete-confirm.png)
+
+After a deletion request, the app checks each message ID again. Only confirmed removals disappear from the list and cache. Incomplete responses leave unverified messages in place. Stopping cannot recall a request that was already sent. Run a fresh scan to check what remains, keeping the scan limits in mind.
+
+## Results and screen privacy
+
+“Результаты и журнал” (Results and log) keeps up to 50 operation summaries in memory for the current profile. It separates successful, skipped, failed and unverified items. Only one operation can run at a time. Press `Esc` to request a stop, then wait for the outcome.
+
+Use “Приватность” (Privacy) or `Ctrl+Shift+P` before sharing your screen. It hides names, IDs, avatars, phone numbers, previews and the log. Finish or stop the active operation before switching. Turn privacy off to start new actions. Privacy mode does not encrypt existing logs, settings, exports or session files.
+
+On exit, the app saves filters, search text, sort order, scroll positions and the open chat to `window_state.json` per account. It reopens a chat only when it is still in that profile’s cache. Deletion selections are never restored.
+
+[Private view](docs/img/privacy.png) · [Results](docs/img/results.png)
+
+## Members and limits
+
+In “Участники” (Members), chats where you can remove the person are preselected for removal. **Banning is on by default.** Check the person, chat list and mode. In supergroups and channels, removal without a ban requires a second step to lift the ban. An error or interruption can leave it in place. Check each chat’s result.
+
+“Снять бан” (Unban) uses the current account’s journal. Lifting a ban does not bring the person back. Inviting them to selected groups and channels is a separate action. If you lack removal rights, you can look up admins who have them.
+
+Respect privacy settings and Telegram’s [API Terms of Service](https://core.telegram.org/api/terms). Bulk invitations can lead to account restrictions. The project is independent of Telegram.
+
+Each account has a separate cache and ban journal. Pause or stop long operations and watch the countdown during a `FloodWait`. When the tray is available, closing the window hides the app. Choose “Выход” (Exit) to quit.
 
 ## Run from source
 
-Needs Python 3.10 or newer.
+Install Git and put Python 3.10+ on your `PATH`.
 
 ```powershell
-git clone https://github.com/therudywolf/tg-deleter.git
-cd tg-deleter
+git clone https://github.com/therudywolf/tg-chat-manager.git
+cd tg-chat-manager
 .\run.bat
 ```
 
-`run.bat` creates `venv\`, installs the requirements and opens the window. `.\build.ps1` builds your own `.exe`. Running by hand, the terminal mode and Docker are in the [guide](docs/GUIDE.en.md#terminal-and-docker).
+`run.bat` creates `venv\`, installs dependencies and opens the window. Build with `.\build.ps1`. With the build dependencies installed, `python build_exe.py --preview` puts both copies in `dist/ui-preview/` without replacing the executables in the project root.
+
+The build produces `TGChatManager.exe` and a copy named `TGDeleter.exe` for existing shortcuts. To update, quit the app via “Выход” (Exit) and put both files in the same writable folder as before. Run only one of them. Settings, sessions and the `tg_deleter.log` file stay there.
+
+After `python -m pip install .`, the `tg-chat-manager` package provides the `tg-chat-manager` command. The old `tg-deleter` command accepts the same arguments.
+
+[Guide](docs/GUIDE.en.md) · [Terminal and Docker for one chat](docs/GUIDE.en.md#terminal-and-docker)
 
 ## Checks
 
 ```bash
-pip install -e ".[dev]"
-ruff check .
-pytest
+python -m pip install -r requirements-test.txt
+python -m ruff check .
+python -m pytest -q
 ```
 
-The tests run against a fake Telegram client. CI runs `ruff` and `pytest` on Python 3.10 and 3.13 and scans for secrets with `gitleaks`. What was checked by hand, and the scan measurements: [docs/STATUS.md](docs/STATUS.md) (in Russian). Changes: [CHANGELOG.md](CHANGELOG.md).
+The [CI workflow](.github/workflows/tests.yml) defines Linux checks on Python 3.10 and 3.13 and a Windows build and checks on Python 3.12.10. [Local checks](docs/STATUS.md) · [Changelog](CHANGELOG.md)
 
 ## Licence
 
-[PolyForm Noncommercial 1.0.0](LICENSE). The source is available, but this is not open source.
+The Windows package includes [third-party notices](THIRD_PARTY_NOTICES.md). `REBUILD.zip` contains application, Pyrogram and pystray sources and rebuild instructions. Keep the archive and `THIRD_PARTY_LICENSES.txt` with the executables.
 
-- You may run, read, change, fork and share it for noncommercial purposes, keeping the licence text and the line from [NOTICE](NOTICE).
-- Only with the author's written permission: selling it, putting it into a paid product or service, using it for a company's business.
+[Rudy Wolf](https://github.com/therudywolf) provides the original work in this version under [PolyForm Noncommercial 1.0.0](LICENSE). You may study, run, modify and share the code for noncommercial purposes. Commercial use requires separate permission from the rights holder.
 
-[LICENSE](LICENSE) is the text that counts; the summary above is not legal advice. Third-party components: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Contributions: [CONTRIBUTING.md](CONTRIBUTING.md). Security: [SECURITY.md](SECURITY.md).
+**When sharing any part of the software**, including a modified version, give each recipient the licence text or [its URL](https://polyformproject.org/licenses/noncommercial/1.0.0) and keep both lines from [NOTICE](NOTICE) intact.
+
+```text
+Required Notice: Copyright (c) 2026 Rudy Wolf (https://github.com/therudywolf)
+Required Notice: Original project: https://github.com/therudywolf/tg-chat-manager
+```
+
+If you use this code in your project, please credit [Rudy Wolf](https://github.com/therudywolf) and link to [the original repository](https://github.com/therudywolf/tg-chat-manager) in your README.
+
+[Third-party notices](THIRD_PARTY_NOTICES.md) · [Report a vulnerability](SECURITY.md)
+
+[How to contribute](CONTRIBUTING.md)

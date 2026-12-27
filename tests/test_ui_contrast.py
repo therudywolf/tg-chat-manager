@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-# TG Deleter - Desktop utility for managing Telegram messages
+# TG Chat Manager - Telegram messages, members and exports
 # Required Notice: Copyright (c) 2026 Rudy Wolf (https://github.com/therudywolf)
+# Required Notice: Original project: https://github.com/therudywolf/tg-chat-manager
 # Licensed under the PolyForm Noncommercial License 1.0.0; see the LICENSE file.
 
 """
@@ -8,7 +9,7 @@
 
 Обходим все кнопки (CTkButton, в том числе внутри сегментных кнопок), меню и выпадающие списки на каждом экране и
 в каждом состоянии (покой, идёт операция) и требуем 4,5 для обычного состояния и 3,0 для выключенного.
-Исключение одно и записано как есть: белый текст на голубом акценте Telegram (см. ACCENT_CASES).
+Включая активные синие кнопки и выделенные разделы.
 """
 import os
 import sys
@@ -27,9 +28,6 @@ from ui.theme import ACCENT  # noqa: E402
 
 ENABLED_MIN = 4.5
 DISABLED_MIN = 3.0
-# Акцентная кнопка с текстом цвета #DCE4EE: контраст около 2, это решение дизайна. Перекрашивать акцент не стали,
-# поэтому здесь зафиксировано текущее значение (с запасом на округление), а не требование 4,5.
-ACCENT_CASES = {"enabled": (1.9, 2.3)}
 
 
 def channel(value):
@@ -215,12 +213,10 @@ def test_buttons_are_readable(gui_app, themed, mode):
     accent_seen = []
     for where, state, ratio, fg in rows:
         if state == "enabled" and accent_fg(fg):
-            accent_seen.append(ratio)  # проверяется отдельно, ниже
-            continue
+            accent_seen.append(ratio)
         need = ENABLED_MIN if state == "enabled" else DISABLED_MIN
         if ratio < need:
             failures.append("%s [%s] %.2f < %.1f" % (where, state, ratio, need))
     assert not failures, "\n".join(sorted(set(failures)))
-    low, high = ACCENT_CASES["enabled"]
-    assert accent_seen and all(low <= r <= high for r in accent_seen), accent_seen
+    assert accent_seen and min(accent_seen) >= ENABLED_MIN
 

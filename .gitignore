@@ -2,6 +2,7 @@
 # api_id/api_hash live in api_config.json; sessions give full access to an account.
 api_config.json
 config.json
+.config-*.tmp
 accounts.json
 current_account.json
 accounts_profiles.json
@@ -32,6 +33,7 @@ id_ed25519*
 scan_cache.json
 scan_cache_*.json
 window_state.json
+window_state.json.tmp
 member_actions_*.jsonl
 temp/
 
@@ -42,8 +44,9 @@ temp/
 cli_*.txt
 gui_*.txt
 
-# Exports (private chat history). The app names the folder TG_Deleter_export_<session>_<time>
+# Exports (private chat history). Include both current and legacy export folders.
 exports/
+TG_Chat_Manager_export_*/
 TG_Deleter_export_*/
 messages.jsonl
 messages.html
@@ -78,3 +81,4 @@ env/
 Thumbs.db
 desktop.ini
 .claude/
+.codex/

@@ -1,7 +1,8 @@
 
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-# TG Deleter - Desktop utility for managing Telegram messages
+# TG Chat Manager - Telegram messages, members and exports
 # Required Notice: Copyright (c) 2026 Rudy Wolf (https://github.com/therudywolf)
+# Required Notice: Original project: https://github.com/therudywolf/tg-chat-manager
 # Licensed under the PolyForm Noncommercial License 1.0.0; see the LICENSE file.
 
 """Typed messages for worker <-> GUI communication."""
@@ -44,6 +45,7 @@ class DeleteDoneMsg(WorkerMsg):
     chat_id: int
     deleted_ids: list[int]
     stopped: bool
+    report: dict | None = None
 
 
 @dataclass
@@ -51,12 +53,14 @@ class DeleteAllNoScanDoneMsg(WorkerMsg):
     chat_id: int
     count: int
     stopped: bool
+    report: dict | None = None
 
 
 @dataclass
 class DeleteAllExceptDoneMsg(WorkerMsg):
     deleted_map: dict
     stopped: bool
+    report: dict | None = None
 
 
 @dataclass
@@ -71,6 +75,7 @@ class DeleteBatchDoneMsg(WorkerMsg):
     total_deleted: int
     chat_ids: list[int]
     stopped: bool
+    report: dict | None = None
 
 
 @dataclass

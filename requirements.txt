@@ -1,8 +1,18 @@
-pyrogram>=2.0.0
-customtkinter>=5.2.0
-python-dotenv>=1.0.0
-Pillow>=10.0.0
-pystray>=0.19.0
+Pyrogram==2.0.106
+customtkinter==6.0.0
+python-dotenv==1.2.5
+# Pillow 13 requires Python 3.11 or newer.
+Pillow==12.3.0 ; python_version < "3.11"
+Pillow==13.0.0 ; python_version >= "3.11"
+pystray==0.19.5
+
+# Runtime dependencies for Windows and Linux.
+darkdetect==0.8.0
+packaging==26.4
+pyaes==1.6.1
+PySocks==1.7.1
+six==1.17.0
+python-xlib==0.33 ; sys_platform == "linux"
 
 # Optional: much faster Telegram crypto. Installs as a prebuilt wheel on most
 # platforms; needs a C/C++ toolchain only where no wheel is available.

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-# TG Deleter - Desktop utility for managing Telegram messages
+# TG Chat Manager - Telegram messages, members and exports
 # Required Notice: Copyright (c) 2026 Rudy Wolf (https://github.com/therudywolf)
+# Required Notice: Original project: https://github.com/therudywolf/tg-chat-manager
 # Licensed under the PolyForm Noncommercial License 1.0.0; see the LICENSE file.
 
 """
@@ -91,7 +92,7 @@ class TestNothingClipped:
         assert bottom.winfo_ismapped()
         assert bottom.winfo_y() + bottom.winfo_height() <= sidebar.winfo_height() + 1
         texts = {b.cget("text") for b in widgets_of(bottom, ctk.CTkButton)}
-        assert {"Сбросить кэш", "Выйти из аккаунта", "Удалить аккаунт", "Выход"} <= texts
+        assert {"Сбросить кэш", "Выйти из аккаунта", "Убрать из списка", "Выход"} <= texts
 
     def test_sidebar_bottom_buttons_survive_the_default_600px_height(self, gui_app):
         """Окно ниже минимального: Tk ему не даст, но боковая панель сама должна держать кнопки."""
@@ -170,7 +171,7 @@ class TestSidebarAccounts:
         assert len(rows) == 8
         assert self._inside(sidebar, sidebar.bottom)
         texts = {b.cget("text") for b in widgets_of(sidebar.bottom, ctk.CTkButton)}
-        assert {"Сбросить кэш", "Выйти из аккаунта", "Удалить аккаунт", "Выход"} <= texts
+        assert {"Сбросить кэш", "Выйти из аккаунта", "Убрать из списка", "Выход"} <= texts
         # Все строки сразу не помещаются: список прокручивается, а не растягивает панель.
         content = sum(r.winfo_height() for r in rows)
         assert content > scroll._parent_canvas.winfo_height()

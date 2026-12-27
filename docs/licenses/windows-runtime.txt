@@ -1,0 +1,116 @@
+Windows runtime components (x64)
+================================
+
+CPython 3.12.10 for Windows
+https://www.python.org/downloads/release/python-31210/
+https://raw.githubusercontent.com/python/cpython/v3.12.10/PCbuild/get_externals.bat
+
+Microsoft Visual C++ runtime 14.42.34438.0
+------------------------------------------
+VCRUNTIME140.dll and VCRUNTIME140_1.dll from CPython 3.12.10
+© Microsoft Corporation. All rights reserved.
+
+See "Additional Conditions for this Windows binary build" in the CPython
+LICENSE.txt reproduced in THIRD_PARTY_LICENSES.txt.
+https://raw.githubusercontent.com/python/cpython/v3.12.10/PC/crtlicense.txt
+https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution
+
+Windows system components
+-------------------------
+Windows 10 and 11 supply the Universal CRT and API-set forwarders.
+The Windows executables do not carry ucrtbase.dll or api-ms-win-*.dll.
+https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment?view=msvc-170
+
+SQLite 3.49.1 (public domain)
+-----------------------------
+CPython's _sqlite3.pyd uses sqlite3.dll (file version 3.49.1.0).
+https://www.sqlite.org/releaselog/3_49_1.html
+https://www.sqlite.org/copyright.html
+
+Opening notice from sqlite3.h
+https://raw.githubusercontent.com/python/cpython-source-deps/sqlite-3.49.1.0/sqlite3.h
+
+** 2001-09-15
+**
+** The author disclaims copyright to this source code.  In place of
+** a legal notice, here is a blessing:
+**
+**    May you do good and not evil.
+**    May you find forgiveness for yourself and forgive others.
+**    May you share freely, never taking more than you give.
+**
+
+liblzma from XZ Utils 5.2.5 (public domain)
+-------------------------------------------
+CPython 3.12.10 links liblzma statically into _lzma.pyd.
+This notice covers only that copy of liblzma. See Pillow for its own notices.
+https://raw.githubusercontent.com/python/cpython/v3.12.10/PCbuild/_lzma.vcxproj
+https://raw.githubusercontent.com/python/cpython/v3.12.10/PCbuild/liblzma.vcxproj
+
+XZ Utils 5.2.5 - COPYING
+https://raw.githubusercontent.com/python/cpython-source-deps/xz-5.2.5/COPYING
+https://raw.githubusercontent.com/tukaani-project/xz/v5.2.5/COPYING
+
+XZ Utils Licensing
+==================
+
+    Different licenses apply to different files in this package. Here
+    is a rough summary of which licenses apply to which parts of this
+    package (but check the individual files to be sure!):
+
+      - liblzma is in the public domain.
+
+      - xz, xzdec, and lzmadec command line tools are in the public
+        domain unless GNU getopt_long had to be compiled and linked
+        in from the lib directory. The getopt_long code is under
+        GNU LGPLv2.1+.
+
+      - The scripts to grep, diff, and view compressed files have been
+        adapted from gzip. These scripts and their documentation are
+        under GNU GPLv2+.
+
+      - All the documentation in the doc directory and most of the
+        XZ Utils specific documentation files in other directories
+        are in the public domain.
+
+      - Translated messages are in the public domain.
+
+      - The build system contains public domain files, and files that
+        are under GNU GPLv2+ or GNU GPLv3+. None of these files end up
+        in the binaries being built.
+
+      - Test files and test code in the tests directory, and debugging
+        utilities in the debug directory are in the public domain.
+
+      - The extra directory may contain public domain files, and files
+        that are under various free software licenses.
+
+    You can do whatever you want with the files that have been put into
+    the public domain. If you find public domain legally problematic,
+    take the previous sentence as a license grant. If you still find
+    the lack of copyright legally problematic, you have too many
+    lawyers.
+
+    As usual, this software is provided "as is", without any warranty.
+
+    If you copy significant amounts of public domain code from XZ Utils
+    into your project, acknowledging this somewhere in your software is
+    polite (especially if it is proprietary, non-free software), but
+    naturally it is not legally required. Here is an example of a good
+    notice to put into "about box" or into documentation:
+
+        This software includes code from XZ Utils <https://tukaani.org/xz/>.
+
+    The following license texts are included in the following files:
+      - COPYING.LGPLv2.1: GNU Lesser General Public License version 2.1
+      - COPYING.GPLv2: GNU General Public License version 2
+      - COPYING.GPLv3: GNU General Public License version 3
+
+    Note that the toolchain (compiler, linker etc.) may add some code
+    pieces that are copyrighted. Thus, it is possible that e.g. liblzma
+    binary wouldn't actually be in the public domain in its entirety
+    even though it contains no copyrighted code from the XZ Utils source
+    package.
+
+    If you have questions, don't hesitate to ask the author(s) for more
+    information.

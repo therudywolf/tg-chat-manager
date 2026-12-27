@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-# TG Deleter - Desktop utility for managing Telegram messages
+# TG Chat Manager - Telegram messages, members and exports
 # Required Notice: Copyright (c) 2026 Rudy Wolf (https://github.com/therudywolf)
+# Required Notice: Original project: https://github.com/therudywolf/tg-chat-manager
 # Licensed under the PolyForm Noncommercial License 1.0.0; see the LICENSE file.
 
 """
@@ -12,10 +13,10 @@
 import threading
 
 import pytest
+import core
 from pyrogram.enums import ChatType
 from pyrogram.errors import ChatAdminRequired
 
-import core
 from tests.fake_telegram import FakeTelegram, make_history
 
 SUPERGROUP = -1001234567890
@@ -43,6 +44,33 @@ def tg(monkeypatch):
 
 class TestScanFindsOldMessages:
     """Сообщения, которых прежний скан не видел."""
+
+    @pytest.mark.parametrize(("depth", "window"), [(10, 150), (50, 750), (None, 25)])
+    async def test_history_window_counts_all_senders(self, tg, monkeypatch, depth, window):
+        monkeypatch.setattr(core, "get_scan_limit", lambda: 25)
+        tg.add_chat(CHANNEL, "Учебный канал", ChatType.CHANNEL, make_history(window + 1, own_ids=(1, 2)))
+        places = await core.scan_all_dialogs(max_my_messages_per_chat=depth)
+        assert [m[0] for m in places[0].messages] == [2]
+
+    async def test_empty_search_scopes_differ(self, tg, monkeypatch):
+        tg.add_chat(SUPERGROUP, "Учебный чат", ChatType.SUPERGROUP, make_history(26, own_ids=(1, 2)))
+        tg.search_hides.add(SUPERGROUP)
+        monkeypatch.setattr(core, "get_scan_limit", lambda: 25)
+        assert await core.scan_all_dialogs(max_my_messages_per_chat=10) == []
+        assert tg.requests["history"] == 0
+        assert [m[0] for m in await core.scan_chat(SUPERGROUP)] == [2]
+        assert await core.delete_all_my_in_chat_no_scan(SUPERGROUP) == 1
+        assert tg.own_left(SUPERGROUP) == {1}
+
+    async def test_no_scan_server_search_is_not_capped_by_scan_limits(self, tg, monkeypatch):
+        tg.add_chat(SUPERGROUP, "Учебный чат", ChatType.SUPERGROUP, make_history(210, own_ids=range(1, 205, 2)))
+        monkeypatch.setattr(core, "get_scan_limit", lambda: 5)
+        places = await core.scan_all_dialogs(max_my_messages_per_chat=10)
+        assert len(places[0].messages) == 10
+        assert await core.delete_all_my_in_chat_no_scan(SUPERGROUP) == 102
+        assert tg.batch_sizes() == [100, 2]
+        assert all(not m.out for m in tg.history[SUPERGROUP])
+        assert len(tg.history[SUPERGROUP]) == 108
 
     @pytest.mark.asyncio
     async def test_own_messages_under_ten_thousand_foreign_ones(self, tg):
@@ -214,6 +242,7 @@ class TestDeleteNoScan:
         assert tg.own_left(SUPERGROUP) == set()
         assert tg.requests["history"] == 0
         assert tg.requests["search"] <= 6
+        assert tg.requests["get_messages"] == 3  # контроль ID каждой отправленной пачки
 
     @pytest.mark.asyncio
     async def test_stopped_run_is_continued_by_running_again(self, tg):
@@ -260,8 +289,10 @@ class TestDeleteNoScan:
         self._big_chat(tg)
         tg.keep_silently = {9964}
 
-        await core.delete_all_my_in_chat_no_scan(SUPERGROUP)
-
+        report = {}
+        assert await core.delete_all_my_in_chat_no_scan(SUPERGROUP, report=report) == 249
+        assert report["failed"] == 1
+        assert 9964 not in report["deleted_map"][SUPERGROUP]
         assert tg.own_left(SUPERGROUP) == {9964}
         assert tg.requests["delete"] == 3
 

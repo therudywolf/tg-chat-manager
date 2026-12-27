@@ -1,6 +1,7 @@
 # Keep local data and secrets out of the image (see .gitignore for what each one is)
 api_config.json
 config.json
+.config-*.tmp
 accounts.json
 current_account.json
 accounts_profiles.json
@@ -16,9 +17,11 @@ accounts_profiles.json
 *.db
 scan_cache*.json
 window_state.json
+window_state.json.tmp
 member_actions_*.jsonl
 temp/
 exports/
+TG_Chat_Manager_export_*/
 TG_Deleter_export_*/
 *.log
 *.log.*
@@ -43,3 +46,4 @@ htmlcov/
 .mypy_cache/
 .ruff_cache/
 *.egg-info/
+.codex/

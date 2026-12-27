@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-# TG Deleter - Desktop utility for managing Telegram messages
+# TG Chat Manager - Telegram messages, members and exports
 # Required Notice: Copyright (c) 2026 Rudy Wolf (https://github.com/therudywolf)
+# Required Notice: Original project: https://github.com/therudywolf/tg-chat-manager
 # Licensed under the PolyForm Noncommercial License 1.0.0; see the LICENSE file.
 
 """
@@ -29,10 +30,12 @@ import sys
 import tempfile
 import time
 from ctypes import wintypes
+from unittest.mock import patch
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT_DIR = os.path.join(REPO, "docs", "img")
 THEME = "dark"
+CHECK_LAYOUT = False
 sys.path.insert(0, REPO)
 
 WIDTH, HEIGHT = 1280, 800
@@ -40,7 +43,7 @@ MAX_BYTES = 340 * 1024
 FIXED_CACHE_STAMP = "15.01.2026 12:00"
 SESSION_MAIN = "demo_main"
 SESSION_WORK = "demo_work"
-EXPORT_DEMO_PATH = r"D:\TG_Deleter_export_demo_main_2026-01-15_12-00"  # в кадр не попадает, см. отчёт
+EXPORT_DEMO_PATH = r"D:\TG_Chat_Manager_export_demo_main_2026-01-15_12-00"  # в кадр не попадает, см. отчёт
 
 # DPI: до создания любых окон, чтобы 1 логический пиксель был ровно 1 физическим.
 try:
@@ -54,7 +57,7 @@ except Exception:
 # ---------------------------------------------------------------------------
 # Изоляция: подмена корня данных ДО импорта ui.*, иначе модули запомнят настоящий.
 # ---------------------------------------------------------------------------
-WORKDIR = tempfile.mkdtemp(prefix="tg_deleter_demo_")
+WORKDIR = tempfile.mkdtemp(prefix="tg_chat_manager_demo_")
 
 import core  # noqa: E402
 
@@ -85,6 +88,7 @@ from core import (  # noqa: E402
     _fill_member_note,
 )
 from ui.confirm_dialog import ConfirmDialog  # noqa: E402
+from ui.results import Outcome  # noqa: E402
 from ui.members_frame import MODE_REMOVE  # noqa: E402
 from ui.messages import (  # noqa: E402
     ConnectionStatusMsg,
@@ -134,7 +138,7 @@ CHATS = [
     (-1001000000002, "Семейный чат", "Группа", 774),
     (100000001, "Мария К.", "Личный", 528),
     (-1001000000003, "Книжный клуб", "Супергруппа", 356),
-    (-1001000000004, "Походы и горы", "Супергруппа", 214),
+    (-1001000000004, "Походы и горы", "Супергруппа", 32),
     (100000002, "Олег Смирнов", "Личный", 192),
     (-1001000000005, "Фотоклуб «Выдержка»", "Супергруппа", 118),
     (-1001000000006, "Дом 7, подъезд 3", "Группа", 87),
@@ -189,7 +193,7 @@ def make_avatar(path, letter, color):
 
 def seed_config():
     """Конфиг во временной папке: два аккаунта с профилями, поддельный api_id."""
-    core.save_api_config({"api_id": 12345, "api_hash": "0" * 32, "theme": THEME})
+    core.save_api_config({"api_id": 12345, "api_hash": "0" * 32, "theme": THEME, "scan_depth_per_chat": None})
     core.load_api_config()
     core.load_config()
     core.add_account(SESSION_MAIN)
@@ -287,7 +291,7 @@ def save_png(img, name):
     img.save(path, optimize=True)
     if os.path.getsize(path) > MAX_BYTES:
         img.quantize(colors=256, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE).save(path, optimize=True)
-    print("%-12s %dx%d  %d KB" % (name, img.width, img.height, os.path.getsize(path) // 1024))
+    print("%-12s %dx%d  %d KB" % (name, img.width, img.height, os.path.getsize(path) // 1024), flush=True)
 
 
 # ---------------------------------------------------------------------------
@@ -323,6 +327,24 @@ def main():
             "phone_number": "+79000000001", "avatar_path": avatar_main,
         }, session=SESSION_MAIN))
         feed(app, ConnectionStatusMsg(True))
+        if CHECK_LAYOUT:
+            settle(root, 0.6)
+            save_png(grab_client(root), "empty.png")
+            app._show_settings()
+            settle(root, 0.4)
+            save_png(grab_client(root), "preferences.png")
+            app.settings_frame.set_initial_setup(True)
+            settle(root, 0.4)
+            save_png(grab_client(root), "settings.png")
+            app._show_places()
+            from ui import login_dialog
+            with patch.object(login_dialog, "Client", _no_network, create=True):
+                dialog = login_dialog.LoginDialog(root, 12345, "0" * 32)
+                try:
+                    settle(root, 0.6)
+                    save_png(grab_client(dialog), "login.png")
+                finally:
+                    dialog._on_close()
 
         # --- 1. Главное окно после скана ---------------------------------
         places = make_places()
@@ -334,6 +356,35 @@ def main():
         app.places_frame._on_card_click(card)
         settle(root, 0.6)
         save_png(grab_client(root), "main.png")
+        if CHECK_LAYOUT:
+            app._toggle_privacy()
+            settle(root, 0.4)
+            save_png(grab_client(root), "privacy.png")
+            app._toggle_privacy()
+            app.places_frame._toggle_scope()
+            settle(root, 0.4)
+            save_png(grab_client(root), "scope.png")
+            app.places_frame._toggle_scope()
+            app.sidebar.manage_btn.invoke()
+            settle(root, 0.4)
+            save_png(grab_client(root), "accounts.png")
+            app.sidebar.manage_btn.invoke()
+
+        # Один из двух отмеченных чатов скрыт поиском. Снимаем подтверждение и отменяем.
+        app.places_frame.search_var.set("Гараж")
+        settle(root, 0.7)
+
+        def capture_delete_confirmation(dialog):
+            dialog.geometry("+60+60")
+            settle(root, 0.6)
+            save_png(grab_client(dialog), "delete-confirm.png")
+            dialog._cancel()
+            return dialog.result
+
+        with patch.object(ConfirmDialog, "ask", capture_delete_confirmation):
+            app.places_frame._delete_in_selected_places()
+        app.places_frame.search_var.set("")
+        settle(root, 0.7)
 
         # --- 1b. Чат открыт, часть сообщений отмечена --------------------
         opened = next(p for p in app.places if p.chat_id == OPENED_CHAT)
@@ -343,6 +394,11 @@ def main():
             app.posts_frame.check_vars[idx][1].set(True)
         settle(root, 0.6)
         save_png(grab_client(root), "messages.png")
+        if CHECK_LAYOUT:
+            app.posts_frame._toggle_panel()
+            settle(root, 0.4)
+            save_png(grab_client(root), "actions.png")
+            app.posts_frame._toggle_panel()
 
         # --- 2. Участники --------------------------------------------------
         app._show_members()
@@ -418,6 +474,24 @@ def main():
         uiapp_members.confirm_action = confirm_and_shoot
         app.members_frame._remove_selected()
         settle(root, 0.2)
+        if CHECK_LAYOUT:
+            app._show_places()
+            app.log_frame.add(Outcome("Экспорт", 3, "Чатов", skipped=1, stopped=True,
+                                      note="Демонстрация. Четвёртый чат не обрабатывался."))
+            app.log_frame.add(Outcome("Удаление по списку", 4, "Удалено", skipped=2, unverified=1,
+                                      note="Вымышленные данные. Запросов в Telegram не было."))
+            app._toggle_log()
+            settle(root, 0.4)
+            save_png(grab_client(root), "results.png")
+            app._show_deletion("Демонстрация остановки. Запросы в Telegram отключены.")
+            app.log_frame.toggle()
+            app.log_text.configure(state="normal")
+            app.log_text.delete("1.0", "end")
+            app.log_text.insert("end", "Демонстрационный режим. Подключение к Telegram отключено.")
+            app.log_text.configure(state="disabled")
+            settle(root, 0.4)
+            save_png(grab_client(root), "log.png")
+            app._finish_deletion()
     finally:
         app._closing = True
         try:
@@ -438,6 +512,10 @@ if __name__ == "__main__":
             THEME = args.pop(0)
         elif flag == "--out" and args:
             OUT_DIR = os.path.abspath(args.pop(0))
+        elif flag == "--check-layout":
+            CHECK_LAYOUT = True
+        elif flag == "--minimum":
+            WIDTH, HEIGHT = uiapp.MIN_WIDTH, uiapp.MIN_HEIGHT
         else:
-            sys.exit("Использование: make_screenshots.py [--theme dark|light] [--out ПАПКА]")
+            sys.exit("Использование: make_screenshots.py [--theme dark|light] [--out ПАПКА] [--check-layout] [--minimum]")
     main()

@@ -1,13 +1,14 @@
 
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-# TG Deleter - Desktop utility for managing Telegram messages
+# TG Chat Manager - Telegram messages, members and exports
 # Required Notice: Copyright (c) 2026 Rudy Wolf (https://github.com/therudywolf)
+# Required Notice: Original project: https://github.com/therudywolf/tg-chat-manager
 # Licensed under the PolyForm Noncommercial License 1.0.0; see the LICENSE file.
 
 """
-Ядро TG Deleter: api_config.json (API и скан), config.json (аккаунты/сессия), Pyrogram-клиент.
+Ядро TG Chat Manager: api_config.json (API и скан), config.json (аккаунты/сессия), Pyrogram-клиент.
 """
-__version__ = "0.9.0-beta.2"
+__version__ = "0.9.0-beta.4"
 
 import os
 import sys
@@ -19,14 +20,38 @@ import re
 import html
 import time
 import threading
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from types import MappingProxyType
 
-from pyrogram import Client
-from pyrogram.errors import FloodWait
-from pyrogram.enums import ChatType, ChatMembersFilter
+
+def _load_pyrogram():
+    # При импорте Pyrogram 2.0.106 создаёт синхронные обёртки и запрашивает текущий loop.
+    # Не подменяем цикл вызывающего кода и не оставляем открытым временный цикл.
+    def load():
+        from pyrogram import Client
+        from pyrogram.enums import ChatType, ChatMembersFilter
+        from pyrogram.errors import FloodWait
+        from pyrogram.session import Session
+        return Client, ChatType, ChatMembersFilter, FloodWait, Session
+
+    async def bootstrap():
+        return load()
+
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        loop = asyncio.new_event_loop()
+        try:
+            return loop.run_until_complete(bootstrap())
+        finally:
+            loop.close()
+    return load()
+
+
+Client, ChatType, ChatMembersFilter, FloodWait, Session = _load_pyrogram()
 
 log = logging.getLogger("tg_deleter")
 
@@ -191,14 +216,17 @@ def _migrate_app_config_from_legacy():
     """Один раз: accounts.json, current_account.json → config.json (только если в config нет accounts)."""
     app_path = _app_config_path()
     data = dict(_APP_DEFAULTS)
-    if os.path.isfile(app_path):
+    existing = os.path.isfile(app_path)
+    if existing:
         try:
             with open(app_path, "r", encoding="utf-8") as f:
                 loaded = json.load(f)
-            if isinstance(loaded, dict):
-                data.update({k: v for k, v in loaded.items() if k in _APP_DEFAULTS})
-        except Exception:
-            pass
+            if not isinstance(loaded, dict):
+                return
+            data.update(loaded)
+        except (OSError, ValueError):
+            return
+    before = data.copy()
     base = get_project_root()
     if not data.get("accounts"):
         accounts_path = os.path.join(base, "accounts.json")
@@ -221,6 +249,8 @@ def _migrate_app_config_from_legacy():
                     data["current_session"] = name
             except Exception:
                 pass
+    if existing and data == before:
+        return
     try:
         with open(app_path, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, indent=2)
@@ -358,15 +388,25 @@ def load_config() -> dict:
 
 
 def save_config(data: dict) -> None:
+    """Сначала успешно заменить файл, только после этого переключить активный профиль."""
+    from tempfile import NamedTemporaryFile
+
     global _app_config_cache
-    path = _app_config_path()
-    try:
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2, sort_keys=True)
-        with _config_lock:
+    path = Path(_app_config_path())
+    with _config_lock:
+        tmp = None
+        try:
+            with NamedTemporaryFile(mode="w", dir=path.parent, encoding="utf-8",
+                                    prefix=".config-", suffix=".tmp", delete=False) as out:
+                tmp = Path(out.name)
+                json.dump(data, out, ensure_ascii=False, indent=2, sort_keys=True)
+                out.flush()
+                os.fsync(out.fileno())
+            os.replace(tmp, path)
             _app_config_cache = dict(data)
-    except Exception as e:
-        log.warning("save_config failed: %s", e)
+        finally:
+            if tmp is not None:
+                tmp.unlink(missing_ok=True)
 
 
 def get_config() -> dict:
@@ -459,7 +499,10 @@ def add_account(session_name: str) -> bool:
     if name in accounts:
         return True
     accounts.append(name)
-    save_accounts_list(accounts)
+    try:
+        save_accounts_list(accounts)
+    except OSError:
+        return False
     return True
 
 
@@ -472,7 +515,10 @@ def remove_account(session_name: str) -> bool:
     if name not in accounts:
         return False
     accounts = [a for a in accounts if a != name]
-    save_accounts_list(accounts)
+    try:
+        save_accounts_list(accounts)
+    except OSError:
+        return False
     return True
 
 
@@ -509,6 +555,32 @@ def normalize_session_name(session_name: str | None) -> str | None:
     return name
 
 
+# Параллельные операции на одном клиенте не должны менять настройки друг друга.
+_request_controls = ContextVar("request_controls", default=None)
+
+
+async def _single_attempt(request, pause_event, stop_event):
+    token = _request_controls.set((pause_event, stop_event))
+    try:
+        return await request
+    finally:
+        _request_controls.reset(token)
+
+
+class _ManagedClient(Client):
+    async def invoke(self, query, retries=Session.MAX_RETRIES, timeout=Session.WAIT_TIMEOUT, sleep_threshold=None):
+        controls = _request_controls.get()
+        if controls is not None:
+            # Между вызовом высокоуровневого метода и записью Pyrogram ещё
+            # разрешает peer. После этого ожидания снова проверяем «Стоп».
+            if not await _wait_if_paused(*controls):
+                raise _OperationStopped
+            # В Session.invoke ожидание FloodWait и повторы сетевых ошибок
+            # независимы. Обоими управляет ядро, где виден сигнал остановки.
+            retries = sleep_threshold = 0
+        return await super().invoke(query, retries, timeout, sleep_threshold)
+
+
 def create_client(session_name: str) -> Client:
     """Создать Pyrogram Client для указанной сессии."""
     session_name = normalize_session_name(session_name)
@@ -518,7 +590,7 @@ def create_client(session_name: str) -> Client:
     api_hash = get_api_hash()
     if not api_id or not api_hash:
         raise ValueError("Введите API ID и API Hash в настройках приложения.")
-    return Client(session_name, api_id=api_id, api_hash=api_hash, workdir=get_project_root(), no_updates=True)
+    return _ManagedClient(session_name, api_id=api_id, api_hash=api_hash, workdir=get_project_root(), no_updates=True)
 
 
 def set_app(client: Client | None) -> None:
@@ -699,101 +771,169 @@ def _message_date_str(message) -> str:
         return ""
 
 
-async def delete_message_ids(cid: int, message_ids, pause_event=None, stop_event=None, progress_callback=None) -> list[int]:
-    """
-    Удаляет сообщения в чате cid по списку ID батчами (до 100 за вызов).
-    Возвращает список успешно удалённых message_id.
-    """
-    if not message_ids:
-        return []
-    log.debug("delete_message_ids: chat_id=%s count=%s", cid, len(message_ids))
-    client = get_app()
-    if not client:
-        return []
-    deleted_ids: list[int] = []
-    total = len(message_ids)
-    BATCH_SIZE = 100
+_DELETE_RETRIES = 3
 
-    for batch_start in range(0, total, BATCH_SIZE):
-        if _is_stopped(stop_event) or not await _wait_if_paused(pause_event, stop_event):
-            break
-        batch = message_ids[batch_start:batch_start + BATCH_SIZE]
-        batch_int = [int(mid) for mid in batch]
-        batch_int = await _filter_owned_message_ids(client, cid, batch_int, pause_event, stop_event)
-        if not batch_int:
-            continue
-        while True:
+
+def new_delete_report() -> dict:
+    """Счётчики относятся к сообщениям. errors - сбои без известного числа сообщений."""
+    return {"deleted_map": {}, "attempted_chat_ids": [], "failed": 0, "unverified": 0, "skipped": 0, "errors": 0}
+
+
+def _delete_report(report):
+    if report is None:
+        return new_delete_report()
+    for key, default in new_delete_report().items():
+        report.setdefault(key, default)
+    return report
+
+
+def _in_chat(message, cid):
+    # В личках и обычных группах запрос по ID сам по себе не ограничен чатом.
+    chat_id = getattr(getattr(message, "chat", None), "id", None)
+    return chat_id is None or chat_id == cid
+
+
+@dataclass
+class _Deletion:
+    client: Client
+    cid: int
+    report: dict
+    pause: object = None
+    stop: object = None
+    deleted: list[int] = field(default_factory=list)
+    seen: set[int] = field(default_factory=set)
+    blocked: bool = False
+
+    async def ready(self):
+        return not self.blocked and await _wait_if_paused(self.pause, self.stop) and not _is_stopped(self.stop)
+
+    async def retry(self, exc, retries):
+        if _is_stopped(self.stop):
+            return False
+        if retries >= _DELETE_RETRIES:
+            self.blocked = True
+            return False
+        log.warning("FloodWait при удалении: ждём %s сек", exc.value)
+        return await _sleep_responsive(exc.value, self.pause, self.stop)
+
+    async def read_ids(self, ids, *, verify=False):
+        # Даже после «Стоп» один раз сверяем уже отправленный запрос. Ожидание не возобновляем.
+        for attempt in range(_DELETE_RETRIES + 1):
+            if not (verify and attempt == 0) and not await self.ready():
+                return {}
             try:
-                await client.delete_messages(cid, batch_int)
-                deleted_ids.extend(batch_int)
-                if progress_callback:
-                    try:
-                        progress_callback(len(deleted_ids), total, cid)
-                    except Exception:
-                        pass
-                if not await _sleep_responsive(get_delay_sec(), pause_event, stop_event):
-                    break
+                rows = await self.client.get_messages(self.cid, ids)
                 break
-            except FloodWait as e:
-                log.warning("FloodWait: waiting %s sec", e.value)
-                if not await _sleep_responsive(e.value, pause_event, stop_event):
-                    break
+            except FloodWait as exc:
+                if not await self.retry(exc, attempt):
+                    return {}
             except Exception:
-                for mid in batch_int:
-                    if _is_stopped(stop_event):
-                        break
-                    try:
-                        await client.delete_messages(cid, mid)
-                        deleted_ids.append(mid)
-                        if not await _sleep_responsive(get_delay_sec(), pause_event, stop_event):
-                            break
-                    except FloodWait as e2:
-                        await _sleep_responsive(e2.value, pause_event, stop_event)
-                    except Exception:
-                        pass
-                    if progress_callback:
-                        try:
-                            progress_callback(len(deleted_ids), total, cid)
-                        except Exception:
-                            pass
+                log.warning("Не удалось проверить сообщения в чате %s", self.cid)
+                return {}
+        by_id = {}
+        for msg in rows if isinstance(rows, (list, tuple)) else [rows]:
+            mid = getattr(msg, "id", None)
+            if mid in ids:
+                # Неоднозначный ответ не даёт ни права на удаление, ни подтверждения.
+                by_id[mid] = msg if mid not in by_id and _in_chat(msg, self.cid) else None
+        return by_id
+
+    async def selected(self, ids):
+        rows = await self.read_ids(ids)
+        owned = []
+        for mid in ids:
+            if _is_stopped(self.stop):
+                self.report["skipped"] += len(ids)
+                return
+            msg = rows.get(mid)
+            if msg and not getattr(msg, "empty", False) and await check_if_mine(msg):
+                owned.append(mid)
+        self.report["skipped"] += len(ids) - len(owned)
+        if owned:
+            await self.send(owned)
+
+    async def send(self, ids, *, single=False):
+        """Единственная точка записи. Сверяем ID и при успехе, и при частичном сбое."""
+        payload = ids[0] if single else ids
+        fallback = False
+        for attempt in range(_DELETE_RETRIES + 1):
+            if not await self.ready():
+                self.report["skipped"] += len(ids)
+                return
+            try:
+                await _single_attempt(self.client.delete_messages(self.cid, payload), self.pause, self.stop)
+                break
+            except _OperationStopped:
+                self.report["skipped"] += len(ids)
+                return
+            except FloodWait as exc:
+                if not await self.retry(exc, attempt):
+                    self.report["skipped" if _is_stopped(self.stop) else "failed"] += len(ids)
+                    return
+            except Exception:
+                fallback = not single
                 break
 
-    log.debug("delete_message_ids done: chat_id=%s deleted=%s", cid, len(deleted_ids))
-    return deleted_ids
+        # pts_count не идентифицирует сообщения. Pyrogram передаёт MessageEmpty
+        # с исходным id. Отсутствие строки в неполном ответе ничего не доказывает.
+        rows = await self.read_ids(ids, verify=True)
+        remaining = []
+        for mid in ids:
+            msg = rows.get(mid)
+            if msg is None:
+                self.report["unverified"] += 1
+            elif getattr(msg, "empty", False) is True:
+                self.deleted.append(mid)
+                self.report["deleted_map"].setdefault(self.cid, []).append(mid)
+            elif fallback and await check_if_mine(msg):
+                remaining.append(mid)
+            else:
+                self.report["failed"] += 1
+
+        if not _is_stopped(self.stop) and not self.blocked:
+            await _sleep_responsive(get_delay_sec(), self.pause, self.stop)
+        for i, mid in enumerate(remaining):
+            if not await self.ready():
+                self.report["skipped"] += len(remaining) - i
+                break
+            await self.send([mid], single=True)
+
+    async def own_id(self, message):
+        mid = getattr(message, "id", None)
+        if not isinstance(mid, int) or mid <= 0 or mid in self.seen:
+            return None
+        if not _in_chat(message, self.cid) or getattr(message, "empty", False):
+            return None
+        if not await check_if_mine(message):
+            return None
+        self.seen.add(mid)
+        return mid
+
+    def progress(self, callback, *args):
+        if callback:
+            try:
+                callback(len(self.deleted), *args)
+            except Exception:
+                log.debug("Не удалось обновить прогресс удаления", exc_info=True)
 
 
-async def _filter_owned_message_ids(client: Client, cid: int, message_ids: list[int], pause_event=None, stop_event=None) -> list[int]:
-    """Fetch requested messages and keep only IDs still proven to belong to the current user."""
-    owned: list[int] = []
-    if not message_ids:
-        return owned
-    try:
-        messages = await client.get_messages(cid, message_ids)
-        if not isinstance(messages, list):
-            messages = [messages]
-    except FloodWait as e:
-        log.warning("FloodWait ownership recheck: waiting %s sec", e.value)
-        if not await _sleep_responsive(e.value, pause_event, stop_event):
-            return owned
-        try:
-            messages = await client.get_messages(cid, message_ids)
-            if not isinstance(messages, list):
-                messages = [messages]
-        except Exception as e2:
-            log.warning("ownership recheck failed after FloodWait: %s", e2)
-            return owned
-    except Exception as e:
-        log.warning("ownership recheck failed: %s", e)
-        return owned
-    for message in messages:
-        if _is_stopped(stop_event):
+async def delete_message_ids(cid: int, message_ids, pause_event=None, stop_event=None,
+                             progress_callback=None, *, report=None) -> list[int]:
+    """Повторно проверяет авторство и возвращает только подтверждённые ID."""
+    report = _delete_report(report)
+    ids = list(dict.fromkeys(int(mid) for mid in message_ids)) if message_ids else []
+    run = _Deletion(get_app(), cid, report, pause_event, stop_event)
+    if not ids or not run.client or not await run.ready():
+        report["skipped"] += len(ids)
+        return []
+    report["attempted_chat_ids"].append(cid)
+    for start in range(0, len(ids), 100):
+        if not await run.ready():
+            report["skipped"] += len(ids) - start
             break
-        if message and await check_if_mine(message):
-            owned.append(int(message.id))
-    skipped = len(message_ids) - len(owned)
-    if skipped:
-        log.warning("delete_message_ids skipped %s messages that failed ownership recheck", skipped)
-    return owned
+        await run.selected(ids[start:start + 100])
+        run.progress(progress_callback, len(ids), cid)
+    return run.deleted
 
 
 # ---------- Свои сообщения через серверный поиск ----------
@@ -821,13 +961,14 @@ def _can_search_own(client, chat=None) -> bool:
     return True
 
 
-async def _collect_own(client, cid, limit, pause_event=None, stop_event=None, offset=0) -> list:
+async def _collect_own(client, cid, limit, pause_event=None, stop_event=None, offset=0, *, max_retries=None) -> list:
     """
     Свои сообщения чата с сервера, от новых к старым, начиная с позиции offset. limit=None — все.
     Ждёт FloodWait и продолжает с того же места; при остановке отдаёт то, что успело прийти.
     Бросает _SearchUnavailable, если Telegram отказал по другой причине.
     """
     collected = []
+    retries = 0
     while True:
         remaining = 0 if limit is None else limit - len(collected)
         if limit is not None and remaining <= 0:
@@ -843,6 +984,9 @@ async def _collect_own(client, cid, limit, pause_event=None, stop_event=None, of
                     return collected
             return collected
         except FloodWait as e:
+            if max_retries is not None and retries >= max_retries:
+                raise
+            retries += 1
             log.warning("FloodWait при поиске своих сообщений в %s: ждём %s сек", cid, e.value)
             if not await _sleep_responsive(e.value, pause_event, stop_event):
                 return collected
@@ -1076,162 +1220,102 @@ async def list_export_dialogs(
     return places
 
 
-async def _delete_ids_batch(client, cid, ids, pause_event=None, stop_event=None) -> list[int]:
-    """
-    Удаляет уже проверенные id одной пачкой (до 100 за запрос), пережидает FloodWait.
-    Если пачка не прошла, пробует по одному и пропускает то, что не удалилось. Возвращает удалённые id.
-    """
-    while True:
-        if _is_stopped(stop_event) or not await _wait_if_paused(pause_event, stop_event):
-            return []
-        try:
-            await client.delete_messages(cid, ids)
-            return list(ids)
-        except FloodWait as e:
-            log.warning("FloodWait: ждём %s сек", e.value)
-            if not await _sleep_responsive(e.value, pause_event, stop_event):
-                return []
-        except Exception as e:
-            log.warning("Пачка из %s сообщений в %s не удалилась, пробую по одному: %s", len(ids), cid, e)
-            done = []
-            for mid in ids:
-                if _is_stopped(stop_event):
-                    break
-                while True:
-                    try:
-                        await client.delete_messages(cid, mid)
-                        done.append(mid)
-                        break
-                    except FloodWait as e2:
-                        log.warning("FloodWait: ждём %s сек", e2.value)
-                        if not await _sleep_responsive(e2.value, pause_event, stop_event):
-                            return done
-                    except Exception as e3:
-                        log.warning("Не удалось удалить message_id=%s: %s", mid, e3)
-                        break
-                if not await _sleep_responsive(get_delay_sec(), pause_event, stop_event):
-                    break
-            return done
-
-
-async def _delete_own_via_search(client, cid, progress_callback=None, pause_event=None, stop_event=None):
-    """
-    Удаляет свои сообщения чата: страница своих с сервера (100), удаление пачкой, следующая страница.
-    Удалённые поиск больше не отдаёт, поэтому остановленный или оборвавшийся запуск продолжается повторным.
-    Сообщения, которые удалить не вышло, остаются в начале выдачи: их перешагиваем смещением, а не крутимся на них.
-    Возвращает (сколько удалено, итог): "done" — своих больше нет или остановлено, "empty" — поиск с первой
-    страницы ничего не нашёл (канал или сбой: решает вызывающий), "unavailable" — поиск отказал.
-    """
-    deleted = 0
-    skip = 0            # сколько неудалённых сообщений лежит в начале выдачи
-    attempted = set()   # id, которые уже пробовали удалить
+async def _delete_own_via_search(run, progress_callback):
+    """Возвращает False, если нужен обход истории. Уже обработанные ID сохраняются."""
+    skip = 0
+    stalled_pages = set()
     first = True
-    while True:
-        if _is_stopped(stop_event) or not await _wait_if_paused(pause_event, stop_event):
-            return deleted, "done"
+    while await run.ready():
         try:
-            page = await _collect_own(client, cid, _SEARCH_PAGE, pause_event, stop_event, offset=skip)
+            page = await _collect_own(run.client, run.cid, _SEARCH_PAGE, run.pause, run.stop,
+                                      offset=skip, max_retries=_DELETE_RETRIES)
         except _SearchUnavailable:
-            return deleted, "unavailable"
-        if _is_stopped(stop_event):
-            return deleted, "done"
+            return False
+        except FloodWait:
+            run.report["errors"] += 1
+            return True
         if not page:
-            return deleted, ("empty" if first and deleted == 0 and skip == 0 else "done")
+            return not first
         first = False
         ids = []
         for message in page:
-            if message.id in attempted or not await check_if_mine(message):
-                skip += 1
+            mid = await run.own_id(message)
+            if mid is not None:
+                ids.append(mid)
             else:
-                ids.append(int(message.id))
+                # Продвигаемся только за сообщениями, которые ещё видны в поиске.
+                # Непроверенные могли исчезнуть, смещение по счётчику потеряло бы следующие ID.
+                skip += 1
+                if getattr(message, "id", None) not in run.seen:
+                    run.report["skipped"] += 1
         if not ids:
             if len(page) < _SEARCH_PAGE:
-                return deleted, "done"
+                return True
+            stalled = frozenset(getattr(m, "id", None) for m in page)
+            if stalled in stalled_pages:
+                run.report["errors"] += 1
+                return True
+            stalled_pages.add(stalled)
             continue
-        attempted.update(ids)
-        done_ids = await _delete_ids_batch(client, cid, ids, pause_event, stop_event)
-        deleted += len(done_ids)
-        skip += len(ids) - len(done_ids)
-        log.debug("Удалена пачка (no_scan): chat_id=%s удалено=%s из %s, всего %s", cid, len(done_ids), len(ids), deleted)
-        if progress_callback:
-            try:
-                progress_callback(deleted)
-            except Exception:
-                pass
-        if not await _sleep_responsive(get_delay_sec(), pause_event, stop_event):
-            return deleted, "done"
+        await run.send(ids)
+        run.progress(progress_callback)
+    return True
 
 
-async def _delete_own_via_history(client, cid, progress_callback=None, pause_event=None, stop_event=None) -> int:
-    """
-    Запасной путь: обходим историю чата и удаляем каждое своё сообщение по ходу (так «без скана» работало раньше).
-    Нужен для каналов и на случай, если серверный поиск отказал.
-    """
-    scan_limit = get_scan_limit()
-    kwargs = {"limit": scan_limit} if scan_limit else {}
-    count = 0
-    while True:
+async def _delete_own_via_history(run, progress_callback):
+    """Резервный обход с тем же лимитом истории, без повторного удаления после поиска."""
+    limit = get_scan_limit()
+    kwargs = {"limit": limit} if limit else {}
+    scanned = 0
+    retries = 0
+    while await run.ready():
         try:
-            async for message in client.get_chat_history(cid, **kwargs):
-                if _is_stopped(stop_event) or not await _wait_if_paused(pause_event, stop_event):
-                    break
-                if not await check_if_mine(message):
-                    continue
-                while True:
-                    if _is_stopped(stop_event) or not await _wait_if_paused(pause_event, stop_event):
-                        break
-                    try:
-                        await client.delete_messages(cid, message.id)
-                        log.debug("Удалён пост (no_scan): chat_id=%s message_id=%s", cid, message.id)
-                        count += 1
-                        if progress_callback and count % 10 == 0:
-                            try:
-                                progress_callback(count)
-                            except Exception:
-                                pass
-                        if not await _sleep_responsive(get_delay_sec(), pause_event, stop_event):
-                            break
-                        break
-                    except FloodWait as e:
-                        log.warning("FloodWait: ждём %s сек", e.value)
-                        if not await _sleep_responsive(e.value, pause_event, stop_event):
-                            break
-                    except Exception as e:
-                        log.exception("Ошибка удаления message_id=%s: %s", message.id, e)
-                        break
-            break
-        except FloodWait as e:
-            log.warning("FloodWait на чтении истории (no_scan): ждём %s сек", e.value)
-            if not await _sleep_responsive(e.value, pause_event, stop_event):
-                break
-        except Exception as e:
-            log.exception("Ошибка обхода истории (no_scan) chat_id=%s: %s", cid, e)
-            break
-    return count
+            async for message in run.client.get_chat_history(run.cid, **kwargs):
+                if not await run.ready():
+                    return
+                scanned += 1
+                kwargs["offset_id"] = message.id
+                mid = await run.own_id(message)
+                if mid is not None:
+                    before = len(run.deleted)
+                    await run.send([mid], single=True)
+                    if len(run.deleted) > before and len(run.deleted) % 10 == 0:
+                        run.progress(progress_callback)
+                if limit and scanned >= limit:
+                    return
+            return
+        except FloodWait as exc:
+            if not await run.retry(exc, retries):
+                if run.blocked:
+                    run.report["errors"] += 1
+                return
+            retries += 1
+            if limit:
+                kwargs["limit"] = limit - scanned
+        except Exception:
+            log.warning("Не удалось прочитать историю чата %s", run.cid)
+            run.report["errors"] += 1
+            return
 
 
-async def delete_all_my_in_chat_no_scan(cid: int, progress_callback=None, pause_event=None, stop_event=None) -> int:
+async def delete_all_my_in_chat_no_scan(cid: int, progress_callback=None, pause_event=None,
+                                        stop_event=None, *, report=None) -> int:
     """
-    Удаляет все свои сообщения чата cid без предварительного списка.
-    Свои сообщения берутся с сервера страницами по 100 и удаляются пачками, история чата не читается.
-    Если поиск ничего не нашёл (канал) или отказал, чат обходится по истории, как раньше.
-    progress_callback(count) — после каждой пачки (в обходе по истории — каждые 10 удалённых).
-    Остановленный запуск продолжается повторным. Возвращает количество удалённых.
+    Поиск своих сообщений пачками по 100, при пустом первом ответе или отказе - обход истории.
+    Возвращает число подтверждённых удалений. progress_callback(count) вызывается после пачки
+    или каждых 10 подтверждённых удалений в истории.
     """
-    log.debug("delete_all_my_in_chat_no_scan: chat_id=%s", cid)
-    client = get_app()
-    if not client:
+    report = _delete_report(report)
+    run = _Deletion(get_app(), cid, report, pause_event, stop_event)
+    if not await run.ready():
         return 0
-    total = 0
-    if _can_search_own(client):
-        deleted, status = await _delete_own_via_search(client, cid, progress_callback, pause_event, stop_event)
-        total += deleted
-        if status == "done":
-            log.debug("delete_all_my_in_chat_no_scan done (search): chat_id=%s deleted=%s", cid, total)
-            return total
-    total += await _delete_own_via_history(client, cid, progress_callback, pause_event, stop_event)
-    log.debug("delete_all_my_in_chat_no_scan done: chat_id=%s deleted=%s", cid, total)
-    return total
+    if not run.client:
+        report["errors"] += 1
+        return 0
+    report["attempted_chat_ids"].append(cid)
+    if not _can_search_own(run.client) or not await _delete_own_via_search(run, progress_callback):
+        await _delete_own_via_history(run, progress_callback)
+    return len(run.deleted)
 
 
 _WINDOWS_RESERVED = frozenset({
@@ -1428,7 +1512,7 @@ async def export_chats_streaming(options: ExportOptions, pause_event=None, stop_
     base_dir = Path(options.output_dir).expanduser()
     base_dir.mkdir(parents=True, exist_ok=True)
     session = _safe_filename(get_cache_session_key(), "session", 40)
-    export_root = base_dir / f"TG_Deleter_export_{session}_{datetime.now().strftime('%Y%m%d_%H%M%S_%f')}"
+    export_root = base_dir / f"TG_Chat_Manager_export_{session}_{datetime.now().strftime('%Y%m%d_%H%M%S_%f')}"
     export_root.mkdir(parents=True, exist_ok=False)
 
     parallel = max(1, min(6, int(options.parallel_chats or 1)))
@@ -1466,7 +1550,10 @@ async def export_chats_streaming(options: ExportOptions, pause_event=None, stop_
 
     async def count_one(chat_id):
         async with count_semaphore:
-            return chat_id, await _get_chat_history_count(client, chat_id, options.message_limit)
+            if not await _wait_if_paused(pause_event, stop_event):
+                return chat_id, None
+            count = _get_chat_history_count(client, chat_id, options.message_limit)
+            return chat_id, await _single_attempt(count, pause_event, stop_event)
 
     counts_by_chat = {}
     for result in await asyncio.gather(*(count_one(cid) for cid in chat_ids), return_exceptions=True):
@@ -1764,6 +1851,7 @@ class MemberActionResult:
     title: str
     ok: bool
     note: str
+    unban_pending: bool = False  # Бан прошёл, повторять можно только снятие.
 
 
 class _OperationStopped(Exception):
@@ -1831,7 +1919,7 @@ def _peer_kind(chat_id) -> str:
     return "unknown"
 
 
-async def _call_with_floodwait(factory, pause_event=None, stop_event=None, attempts=4, flood_callback=None):
+async def _call_with_floodwait(factory, pause_event=None, stop_event=None, attempts=4, flood_callback=None, *, write=False):
     """
     Выполнить один запрос к Telegram, пережидая FloodWait.
 
@@ -1842,6 +1930,8 @@ async def _call_with_floodwait(factory, pause_event=None, stop_event=None, attem
         if _is_stopped(stop_event) or not await _wait_if_paused(pause_event, stop_event):
             raise _OperationStopped
         try:
+            if write:
+                return await _single_attempt(factory(), pause_event, stop_event)
             return await factory()
         except FloodWait as e:
             last_flood = e
@@ -2238,7 +2328,7 @@ async def remove_user_from_chats(
         try:
             await _call_with_floodwait(
                 lambda: client.ban_chat_member(cid, user_id),
-                pause_event, stop_event, flood_callback=flood_callback,
+                pause_event, stop_event, flood_callback=flood_callback, write=True,
             )
         except _OperationStopped:
             break
@@ -2249,20 +2339,28 @@ async def remove_user_from_chats(
                 break
             continue
         note = "Удалён и забанен" if ban else "Удалён"
+        unban_pending = False
         # Бан снимаем только там, где он вообще ставится: в обычных группах его нет.
         if not ban and _peer_kind(cid) == "channel":
             try:
-                await _call_with_floodwait(
+                unbanned = await _call_with_floodwait(
                     lambda: client.unban_chat_member(cid, user_id),
-                    pause_event, stop_event, flood_callback=flood_callback,
+                    pause_event, stop_event, flood_callback=flood_callback, write=True,
                 )
+                if unbanned is False:
+                    unban_pending = True
+                    note = "Удалён. Снятие бана не подтверждено."
             except _OperationStopped:
-                emit(i, MemberActionResult(chat_id=cid, title=title, ok=True, note="Удалён, бан снять не успели"))
-                break
+                unban_pending = True
+                note = "Удалён. Остановлено до снятия бана."
             except Exception as e:
                 log.warning("Бан в чате %s снять не вышло: %s", cid, e)
-                note = "Удалён, но бан снять не вышло: " + describe_telegram_error(e)
-        emit(i, MemberActionResult(chat_id=cid, title=title, ok=True, note=note))
+                unban_pending = True
+                note = "Удалён. Снятие бана не подтверждено: " + describe_telegram_error(e)
+        if unban_pending:
+            note += " Для снятия выберите «Показать баны»."
+        emit(i, MemberActionResult(chat_id=cid, title=title, ok=not unban_pending, note=note,
+                                   unban_pending=unban_pending))
         if i < total and not await _sleep_responsive(delay, pause_event, stop_event):
             break
     _log_member_actions(ACTION_BAN if ban else ACTION_KICK, user_id, results)
@@ -2313,7 +2411,7 @@ async def add_user_to_chats(
         try:
             await _call_with_floodwait(
                 lambda: client.add_chat_members(cid, user_id),
-                pause_event, stop_event, flood_callback=flood_callback,
+                pause_event, stop_event, flood_callback=flood_callback, write=True,
             )
         except _OperationStopped:
             break
@@ -2633,13 +2731,15 @@ def _log_member_actions(action: str, target: "TargetUser | int", results, sessio
     else:
         user_id, user_name = int(target), str(target)
     stamp = datetime.now().isoformat(timespec="seconds")
-    entries = [
-        ActionLogEntry(
-            ts=stamp, action=action, user_id=user_id, user_name=user_name,
-            chat_id=r.chat_id, chat_title=r.title, ok=r.ok, note=r.note,
-        )
-        for r in results or []
-    ]
+    entries = []
+    for r in results or []:
+        # Итог исключения без бана неуспешен, но сам бан подтверждён.
+        # Сохраняем его для pending_bans в исходном порядке по чатам.
+        pending = action == ACTION_KICK and r.unban_pending
+        entries.append(ActionLogEntry(
+            ts=stamp, action=ACTION_BAN if pending else action, user_id=user_id, user_name=user_name,
+            chat_id=r.chat_id, chat_title=r.title, ok=r.ok or pending, note=r.note,
+        ))
     append_action_log(entries, session)
 
 
@@ -2687,9 +2787,9 @@ async def unban_user_in_chats(
             ))
             continue
         try:
-            await _call_with_floodwait(
+            unbanned = await _call_with_floodwait(
                 lambda: client.unban_chat_member(cid, user_id),
-                pause_event, stop_event, flood_callback=flood_callback,
+                pause_event, stop_event, flood_callback=flood_callback, write=True,
             )
         except _OperationStopped:
             break
@@ -2699,7 +2799,9 @@ async def unban_user_in_chats(
             if i < total and not await _sleep_responsive(delay, pause_event, stop_event):
                 break
             continue
-        emit(i, MemberActionResult(chat_id=cid, title=title, ok=True, note="Бан снят"))
+        confirmed = unbanned is not False
+        emit(i, MemberActionResult(chat_id=cid, title=title, ok=confirmed,
+                                   note="Бан снят" if confirmed else "Снятие бана не подтверждено"))
         if i < total and not await _sleep_responsive(delay, pause_event, stop_event):
             break
     _log_member_actions(ACTION_UNBAN, user_id, results)

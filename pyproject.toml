@@ -1,7 +1,7 @@
 [project]
-name = "tg-deleter"
-version = "0.9.0b2"
-description = "Desktop utility for Telegram: delete your own messages, remove a person from shared chats, export chats to disk"
+name = "tg-chat-manager"
+version = "0.9.0b4"
+description = "TG Chat Manager: find and delete your own Telegram messages, manage members and export chats"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "PolyForm-Noncommercial-1.0.0"
@@ -23,44 +23,48 @@ classifiers = [
 ]
 
 dependencies = [
-    "pyrogram>=2.0.0",
-    "customtkinter>=5.2.0",
-    "python-dotenv>=1.0.0",
-    "Pillow>=10.0.0",
-    "pystray>=0.19.0",
+    "Pyrogram==2.0.106",
+    "customtkinter==6.0.0",
+    "python-dotenv==1.2.5",
+    "Pillow==12.3.0 ; python_version < '3.11'",
+    "Pillow==13.0.0 ; python_version >= '3.11'",
+    "pystray==0.19.5",
 ]
 
 [project.optional-dependencies]
 build = [
-    "pyinstaller>=6.0.0",
+    "pyinstaller==6.22.3",
+    "tomli==2.4.0 ; python_version < '3.11'",
 ]
 performance = [
     "TgCrypto>=1.2.5",
 ]
 dev = [
-    "pytest>=7.0",
-    "pytest-asyncio>=0.24",
-    "ruff>=0.6",
+    "pytest==9.2.0",
+    "pytest-asyncio==1.5.0",
+    "ruff==0.17.8",
 ]
 
 [project.scripts]
+tg-chat-manager = "script:main"
 tg-deleter = "script:main"
 
 [project.urls]
-Homepage = "https://github.com/therudywolf/tg-deleter"
-Repository = "https://github.com/therudywolf/tg-deleter"
-Issues = "https://github.com/therudywolf/tg-deleter/issues"
+Homepage = "https://github.com/therudywolf/tg-chat-manager"
+Repository = "https://github.com/therudywolf/tg-chat-manager"
+Issues = "https://github.com/therudywolf/tg-chat-manager/issues"
 
 [tool.setuptools]
 py-modules = ["core", "gui", "script", "build_exe"]
 packages = ["ui"]
 
 [build-system]
-requires = ["setuptools>=77.0", "wheel"]
+requires = ["setuptools==84.2.1", "wheel==0.48.0"]
 build-backend = "setuptools.build_meta"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+filterwarnings = ["error:There is no current event loop:DeprecationWarning"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 

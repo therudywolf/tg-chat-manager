@@ -1,7 +1,8 @@
 
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-# TG Deleter - Desktop utility for managing Telegram messages
+# TG Chat Manager - Telegram messages, members and exports
 # Required Notice: Copyright (c) 2026 Rudy Wolf (https://github.com/therudywolf)
+# Required Notice: Original project: https://github.com/therudywolf/tg-chat-manager
 # Licensed under the PolyForm Noncommercial License 1.0.0; see the LICENSE file.
 
 """Фоновый воркер: asyncio + Pyrogram."""
@@ -22,6 +23,8 @@ from core import (
     set_me_from_dict,
     list_export_dialogs,
     scan_all_dialogs,
+    _sleep_responsive,
+    new_delete_report,
     delete_message_ids,
     delete_all_my_in_chat_no_scan,
     resolve_target_user,
@@ -60,6 +63,81 @@ log = logging.getLogger("tg_deleter")
 _PROJECT_ROOT = get_project_root()
 
 
+_MEMBER_ACTIONS = {"remove_user_from_chats", "add_user_to_chats", "unban_user_in_chats"}
+
+
+async def _run_delete(req):
+    """Один отчёт на исходное задание, в том числе при остановке и частичном сбое."""
+    op = req[0]
+    report = new_delete_report()
+    deleted = report["deleted_map"]
+    options = {"pause_event": scan_paused, "stop_event": scan_stop_requested, "report": report}
+    if op == "delete_in_places":
+        chat_ids = list(req[1])
+        targets = dict.fromkeys(chat_ids)
+    elif op == "delete_all_except":
+        targets = {}
+        for place in req[2]:
+            if place.chat_id != req[1] and place.messages:
+                targets.setdefault(place.chat_id, []).extend(m[0] for m in place.messages)
+    else:
+        targets = {req[1]: req[2] if op == "delete_here" else None}
+
+    for i, (cid, ids) in enumerate(targets.items()):
+        if scan_stop_requested.is_set():
+            if ids is not None:
+                report["skipped"] += len(set(ids))
+            continue
+        if op == "delete_in_places":
+            response_queue.put(DeleteBatchProgressMsg(current=i + 1, total=len(targets), chat_id=cid))
+        elif op == "delete_all_except":
+            response_queue.put(DeleteOpStatusMsg(text=f"Удаление в чатах: {i + 1} из {len(targets)}..."))
+        elif op == "delete_here":
+            response_queue.put(DeleteOpStatusMsg(text=f"Удаляю {messages(len(ids))} в чате {cid}..."))
+        else:
+            response_queue.put(DeleteOpStatusMsg(text=f"Удаление в чате {cid}..."))
+        try:
+            if ids is None:
+                await delete_all_my_in_chat_no_scan(cid, **options)
+            else:
+                await delete_message_ids(cid, ids, **options)
+        except Exception as exc:
+            # Нельзя повторно ставить задание в очередь за сменой аккаунта.
+            report["errors"] += 1
+            log.warning("worker: %s interrupted (%s)", op, type(exc).__name__)
+            break
+        if i + 1 < len(targets) and not scan_stop_requested.is_set():
+            await _sleep_responsive(get_scan_delay_between_chats(), scan_paused, scan_stop_requested)
+
+    stopped = scan_stop_requested.is_set()
+    if op == "delete_here":
+        done = DeleteDoneMsg(req[1], deleted.get(req[1], []), stopped, report)
+    elif op == "delete_all_no_scan":
+        done = DeleteAllNoScanDoneMsg(req[1], len(deleted.get(req[1], [])), stopped, report)
+    elif op == "delete_all_except":
+        done = DeleteAllExceptDoneMsg(deleted, stopped, report)
+    else:
+        done = DeleteBatchDoneMsg(sum(map(len, deleted.values())), chat_ids, stopped, report)
+    response_queue.put(done)
+
+
+async def _download_avatar(client, session, user_id, profile):
+    """Снимок контекста исключает подмену профиля при смене аккаунта."""
+    try:
+        async for photo in client.get_chat_photos(user_id, limit=1):
+            if session != get_current_session():
+                return
+            folder = os.path.join(_PROJECT_ROOT, "temp")
+            os.makedirs(folder, exist_ok=True)
+            path = os.path.join(folder, f"avatar_{session}_{user_id}.jpg")
+            await client.download_media(photo.file_id, file_name=path)
+            if session == get_current_session() and os.path.isfile(path):
+                response_queue.put(MeMsg(me_dict={**profile, "avatar_path": path}, session=session))
+            return
+    except Exception as exc:
+        log.debug("worker: avatar download skip: %s", type(exc).__name__)
+
+
 def worker_loop():
     """Фоновый поток: asyncio + Pyrogram, поддержка переключения аккаунтов."""
     log.debug("worker_loop started")
@@ -72,8 +150,17 @@ def worker_loop():
                 return "quit"
             if req[0] == "switch_account":
                 new_session = req[1]
+                try:
+                    if new_session is not None and new_session not in get_accounts_list():
+                        raise ValueError("Unknown account")
+                    set_current_session(new_session)
+                    if get_current_session() != new_session:
+                        raise ValueError("Active account did not change")
+                except (OSError, ValueError):
+                    response_queue.put(ErrorMsg(operation="switch_account",
+                        error="Не удалось переключить аккаунт. Проверьте доступ к config.json и список профилей."))
+                    return "handled"
                 clear_me()
-                set_current_session(new_session)
                 set_app(None)
                 response_queue.put(SwitchAccountDoneMsg(session=new_session))
                 log.debug("worker: switch to %s", new_session)
@@ -115,6 +202,7 @@ def worker_loop():
                 app = create_client(session)
                 async with app:
                     set_app(app)
+                    avatar_task = None
                     reconnect_delay = 5
                     response_queue.put(ConnectionStatusMsg(connected=True))
 
@@ -130,33 +218,7 @@ def worker_loop():
                         set_me_from_dict(me_dict)
                         response_queue.put(MeMsg(me_dict=me_dict, session=session))
 
-                        async def download_avatar():
-                            avatar_path = None
-                            try:
-                                # get_chat_photos — асинхронный генератор, не корутина со списком.
-                                photo = None
-                                async for item in app.get_chat_photos(me.id, limit=1):
-                                    photo = item
-                                    break
-                                if photo:
-                                    temp_dir = os.path.join(_PROJECT_ROOT, "temp")
-                                    os.makedirs(temp_dir, exist_ok=True)
-                                    avatar_path = os.path.join(temp_dir, f"avatar_{session}_{me.id}.jpg")
-                                    await app.download_media(photo.file_id, file_name=avatar_path)
-                                    if not os.path.isfile(avatar_path):
-                                        avatar_path = None
-                            except (AttributeError, TypeError):
-                                # Так выглядит переезд API Pyrogram: это баг, а не «аватарки нет».
-                                log.exception("worker: не удалось скачать аватар — метод Pyrogram не подошёл")
-                            except Exception as av_err:
-                                log.debug("worker: avatar download skip: %s", av_err)
-                            if avatar_path:
-                                updated = dict(me_dict)
-                                updated["avatar_path"] = avatar_path
-                                response_queue.put(MeMsg(me_dict=updated, session=session))
-
-                        _avatar_task = asyncio.create_task(download_avatar())
-                        _avatar_task.add_done_callback(lambda t: t.exception() if not t.cancelled() and t.exception() else None)
+                        avatar_task = asyncio.create_task(_download_avatar(app, session, me.id, dict(me_dict)))
                         log.debug("worker: sent me profile to GUI, session=%s", session)
                     except Exception as e:
                         log.warning("worker: get_me failed: %s", e)
@@ -166,12 +228,19 @@ def worker_loop():
                         except Empty:
                             await asyncio.sleep(0.2)
                             continue
-                        if req[0] == "quit":
-                            handle_control_request(req)
-                            return
-                        if req[0] == "switch_account":
-                            handle_control_request(req)
+                        if req[0] in ("quit", "switch_account"):
+                            action = handle_control_request(req)
+                            if action == "handled":
+                                continue
+                            if avatar_task:
+                                avatar_task.cancel()
+                            if action == "quit":
+                                return
                             break
+                        if session != get_current_session():
+                            response_queue.put(ErrorMsg(operation=req[0],
+                                error="Смена аккаунта ещё не завершена. Повторите после подключения."))
+                            continue
                         log.debug("worker: request %s", req[0])
                         try:
                             if req[0] == "scan":
@@ -202,50 +271,8 @@ def worker_loop():
                                 stopped = stop_ev is not None and stop_ev.is_set()
                                 response_queue.put(ScanDoneMsg(places=places, stopped=stopped, session=session))
                                 log.debug("worker: put scan_done, places=%s stopped=%s", len(places), stopped)
-                            elif req[0] == "delete_all_no_scan":
-                                cid = req[1]
-                                response_queue.put(DeleteOpStatusMsg(text=f"Удаление в чате {cid}..."))
-                                count = await delete_all_my_in_chat_no_scan(cid, pause_event=scan_paused, stop_event=scan_stop_requested)
-                                response_queue.put(DeleteAllNoScanDoneMsg(chat_id=cid, count=count, stopped=scan_stop_requested.is_set()))
-                                log.debug("worker: put delete_all_no_scan_done")
-                            elif req[0] == "delete_here":
-                                cid, ids = req[1], req[2]
-                                response_queue.put(DeleteOpStatusMsg(text=f"Удаляю {messages(len(ids))} в чате {cid}..."))
-                                deleted_ids = await delete_message_ids(cid, ids, pause_event=scan_paused, stop_event=scan_stop_requested)
-                                response_queue.put(DeleteDoneMsg(chat_id=cid, deleted_ids=deleted_ids, stopped=scan_stop_requested.is_set()))
-                                log.debug("worker: put delete_done")
-                            elif req[0] == "delete_all_except":
-                                except_cid = req[1]
-                                places_list = req[2]
-                                deleted_map = {}
-                                targets = [p for p in places_list if p.chat_id != except_cid and p.messages]
-                                total_targets = len(targets)
-                                for i, place in enumerate(targets):
-                                    if scan_stop_requested.is_set():
-                                        break
-                                    response_queue.put(DeleteOpStatusMsg(text=f"Удаление в чатах: {i + 1} из {total_targets}..."))
-                                    ids = [m[0] for m in place.messages]
-                                    if ids:
-                                        deleted_ids = await delete_message_ids(place.chat_id, ids, pause_event=scan_paused, stop_event=scan_stop_requested)
-                                        if deleted_ids:
-                                            deleted_map[place.chat_id] = deleted_ids
-                                    if get_scan_delay_between_chats() > 0:
-                                        await asyncio.sleep(get_scan_delay_between_chats())
-                                response_queue.put(DeleteAllExceptDoneMsg(deleted_map=deleted_map, stopped=scan_stop_requested.is_set()))
-                                log.debug("worker: put delete_all_except_done")
-                            elif req[0] == "delete_in_places":
-                                chat_ids = req[1]
-                                total_deleted = 0
-                                for i, cid in enumerate(chat_ids):
-                                    if scan_stop_requested.is_set():
-                                        break
-                                    response_queue.put(DeleteBatchProgressMsg(current=i + 1, total=len(chat_ids), chat_id=cid))
-                                    n = await delete_all_my_in_chat_no_scan(cid, pause_event=scan_paused, stop_event=scan_stop_requested)
-                                    total_deleted += n
-                                    if get_scan_delay_between_chats() > 0:
-                                        await asyncio.sleep(get_scan_delay_between_chats())
-                                response_queue.put(DeleteBatchDoneMsg(total_deleted=total_deleted, chat_ids=chat_ids, stopped=scan_stop_requested.is_set()))
-                                log.debug("worker: put delete_batch_done, deleted=%s", total_deleted)
+                            elif req[0] in ("delete_here", "delete_all_no_scan", "delete_all_except", "delete_in_places"):
+                                await _run_delete(req)
                             elif req[0] == "export_chats":
                                 output_dir = req[1]
                                 chat_ids = req[2]
@@ -480,11 +507,14 @@ def worker_loop():
                                 ))
                                 log.debug("worker: put member_action_done %s, chats=%s", action, len(action_results))
                         except Exception as e:
-                            if FloodWait is not None and isinstance(e, FloodWait):
+                            if (FloodWait is not None and isinstance(e, FloodWait)
+                                    and not req[0].startswith("delete_") and req[0] not in _MEMBER_ACTIONS):
                                 response_queue.put(FloodWaitMsg(seconds=e.value, operation=req[0]))
                                 log.warning("FloodWait: waiting %s seconds for %s, will retry", e.value, req[0])
-                                await asyncio.sleep(e.value)
-                                request_queue.put(req)
+                                if await _sleep_responsive(e.value, scan_paused, scan_stop_requested):
+                                    request_queue.put(req)
+                                else:
+                                    response_queue.put(ErrorMsg(operation=req[0], error="Операция остановлена."))
                             else:
                                 log.exception("worker error in %s: %s", req[0], e)
                                 response_queue.put(ErrorMsg(operation=req[0], error=str(e)))
