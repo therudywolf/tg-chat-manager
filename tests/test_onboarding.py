@@ -247,7 +247,8 @@ def test_long_names_fit_without_changing_original(scale):
 
 @pytest.mark.parametrize("scale", [1, 1.25, 1.5, 2])
 def test_min_height_uses_scaled_thresholds(bar, scale):
-    bar._compact = bar._tight = bar._menu_open = False
+    bar._compact = bar._tight = bar._menu_open = bar._short_layout = False
+    bar._brand, bar._divider = Mock(), Mock()
     bar.avatar_frame, bar.username_label, bar.phone_label = Mock(), Mock(), Mock()
     bar._nav_buttons = {"chats": Mock()}
     bar._apply_widget_scaling = lambda n: n * scale
@@ -262,6 +263,17 @@ def test_min_height_uses_scaled_thresholds(bar, scale):
     bar._on_resize()
     assert bar._tight
     bar._nav_buttons["chats"].configure.assert_called_with(height=30, border_spacing=5)
+    assert not bar._short_layout
+    bar.winfo_height.return_value = 539 * scale
+    bar._on_resize()
+    assert bar._short_layout
+    for decoration in (bar._brand, bar._divider):
+        decoration.grid_remove.assert_called_once_with()
+    bar.winfo_height.return_value = 540 * scale
+    bar._on_resize()
+    assert not bar._short_layout
+    for decoration in (bar._brand, bar._divider):
+        decoration.grid.assert_called_once_with()
 
 
 def test_profile_and_list_do_not_render_sensitive_data_when_private(bar, monkeypatch):
