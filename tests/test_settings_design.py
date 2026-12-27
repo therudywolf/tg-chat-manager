@@ -101,8 +101,8 @@ def test_setup_next_button_and_private_draft(settings, monkeypatch):
         frame.update_readiness(*before)
 
 
-@pytest.mark.parametrize("scale", [1.0, 1.25])
-def test_sidebar_privacy_and_bottom_at_minimum(gui_root, monkeypatch, scale):
+@pytest.mark.parametrize(("scale", "short"), [(1.0, False), (1.25, False), (1.25, True)])
+def test_sidebar_privacy_and_bottom_at_minimum(gui_root, monkeypatch, scale, short):
     session = "demo_1"
     profile = {"display_name": "Ж" * 250, "first_name": "Ж" * 250, "username": "demo_name"}
     monkeypatch.setattr(sidebar_frame, "get_current_session", lambda: session)
@@ -119,7 +119,12 @@ def test_sidebar_privacy_and_bottom_at_minimum(gui_root, monkeypatch, scale):
             gui_root, on_quit=Mock(), on_show_log=Mock(), on_logout=Mock(), on_clear_cache=Mock(),
             on_show_settings=Mock(), on_show_export=Mock(), on_show_members=Mock(),
         )
-        bar.place(x=0, y=0, relheight=1)
+        if short:
+            # 579 физических пикселей при 125% на рабочем столе Windows CI.
+            bar.configure(height=463)
+            bar.place(x=0, y=0)
+        else:
+            bar.place(x=0, y=0, relheight=1)
         bar.update_profile(profile)
         bar.set_active_section("log")
         bar.on_toggle_privacy = lambda: privacy.set_private(not privacy.is_private())
@@ -129,6 +134,8 @@ def test_sidebar_privacy_and_bottom_at_minimum(gui_root, monkeypatch, scale):
         bar.privacy_btn.invoke()
         bar.refresh_privacy()
         assert bar.name_label.cget("text") == "Профиль скрыт"
+        gui_root.update_idletasks()
+        assert bar.privacy_btn.winfo_width() >= bar.privacy_btn.winfo_reqwidth() - 1
         assert not bar.avatar_frame.winfo_children()
         assert not any(hasattr(row, "session_name") for row in bar.accounts_scroll.winfo_children())
         bar.privacy_btn.invoke()
@@ -140,6 +147,11 @@ def test_sidebar_privacy_and_bottom_at_minimum(gui_root, monkeypatch, scale):
             assert button.winfo_ismapped()
             assert button.winfo_width() >= button.winfo_reqwidth() - 1
         assert bar.bottom.winfo_y() + bar.bottom.winfo_height() <= bar.winfo_height() + 1
+        if short:
+            assert not bar._brand.winfo_ismapped()
+            bar.configure(height=680)
+            gui_root.update_idletasks()
+            assert bar._brand.winfo_ismapped() and bar._divider.winfo_ismapped()
     finally:
         privacy.set_private(private)
         if bar is not None:

@@ -7,7 +7,8 @@ Issues and pull requests are welcome. For a bug, give the version (`python scrip
 ```bash
 python -m venv venv
 source venv/bin/activate          # Windows: venv\Scripts\activate
-pip install -e ".[dev]"
+pip install -r requirements-test.txt -r requirements-build.txt
+pip install -e . pre-commit
 pre-commit install                # gitleaks, private-key and large-file checks on each commit
 ruff check .
 pytest

@@ -107,7 +107,7 @@ cd tg-chat-manager
 
 `run.bat` creates `venv\`, installs dependencies and opens the window. Build with `.\build.ps1`. With the build dependencies installed, `python build_exe.py --preview` puts both copies in `dist/ui-preview/` without replacing the executables in the project root.
 
-The build produces `TGChatManager.exe` and a copy named `TGDeleter.exe` for existing shortcuts. To update, quit the app via “Выход” (Exit) and put both files in the same writable folder as before. Run only one of them. Settings, sessions and the `tg_deleter.log` file stay there.
+The build produces `TGChatManager.exe` and a copy named `TGDeleter.exe` for existing shortcuts. To update, quit via “Выход” (Exit) and make a secure backup of the application folder. Extract the entire ZIP into that folder, replacing the program files. Run only one of them. Settings, sessions and the `tg_deleter.log` file stay there.
 
 After `python -m pip install .`, the `tg-chat-manager` package provides the `tg-chat-manager` command. The old `tg-deleter` command accepts the same arguments.
 
@@ -125,7 +125,7 @@ The [CI workflow](.github/workflows/tests.yml) defines Linux checks on Python 3.
 
 ## Licence
 
-The Windows package includes [third-party notices](THIRD_PARTY_NOTICES.md). `REBUILD.zip` contains application, Pyrogram and pystray sources and rebuild instructions. Keep the archive and `THIRD_PARTY_LICENSES.txt` with the executables.
+The Windows package includes [third-party notices](THIRD_PARTY_NOTICES.md). `REBUILD.zip` contains application, Pyrogram and pystray sources and rebuild instructions. Redistribute the complete Windows package, including `LICENSE`, `NOTICE`, `WINDOWS.txt`, both third-party notice files and `REBUILD.zip`.
 
 [Rudy Wolf](https://github.com/therudywolf) provides the original work in this version under [PolyForm Noncommercial 1.0.0](LICENSE). You may study, run, modify and share the code for noncommercial purposes. Commercial use requires separate permission from the rights holder.
 

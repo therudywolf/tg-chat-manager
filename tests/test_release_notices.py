@@ -7,13 +7,31 @@
 """Offline checks for third-party files and the rebuild archive."""
 from base64 import urlsafe_b64encode
 from hashlib import sha256
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 import zipfile
 
 import pytest
+from packaging.requirements import Requirement
+from packaging.utils import canonicalize_name
 
 from tools import release_notices as rn
+
+
+def test_windows_notice_packages_are_pinned_without_test_dependencies():
+    root = Path(__file__).resolve().parents[1]
+    environment = {"sys_platform": "win32", "python_version": "3.12"}
+    pins = set()
+    for filename in ("requirements.txt", "requirements-build.txt"):
+        for line in (root / filename).read_text(encoding="utf-8").splitlines():
+            if not line.strip() or line.startswith(("#", "-r ")):
+                continue
+            req = Requirement(line)
+            if not req.marker or req.marker.evaluate(environment):
+                spec, = req.specifier
+                assert spec.operator == "==" and "*" not in spec.version
+                pins.add(canonicalize_name(req.name))
+    assert {canonicalize_name(name) for name in rn.PACKAGES} <= pins
 
 
 def package_file(path, data):

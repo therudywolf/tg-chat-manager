@@ -79,11 +79,12 @@ class SidebarFrame(ctk.CTkFrame):
         self._nav_buttons = {}
         self._compact = False
         self._tight = False
+        self._short_layout = False
         self._menu_open = False
         self._profile_data = None
         self._connected = False
 
-        brand = ctk.CTkFrame(self, fg_color="transparent")
+        brand = self._brand = ctk.CTkFrame(self, fg_color="transparent")
         brand.grid(row=0, column=0, sticky="ew", padx=16, pady=(14, 10))
         ctk.CTkLabel(brand, image=signature(), text="").pack(side="left", padx=(0, 9))
         product = ctk.CTkFrame(brand, fg_color="transparent")
@@ -94,7 +95,7 @@ class SidebarFrame(ctk.CTkFrame):
                      height=17).pack(fill="x")
 
         nav = ctk.CTkFrame(self, fg_color="transparent")
-        nav.grid(row=1, column=0, sticky="ew", padx=12)
+        nav.grid(row=1, column=0, sticky="ew", padx=8)
         for key, title, action in (
             ("chats", "Чаты", on_show_chats), ("export", "Экспорт", on_show_export),
             ("members", "Участники", on_show_members), ("settings", "Настройки", on_show_settings),
@@ -110,8 +111,8 @@ class SidebarFrame(ctk.CTkFrame):
         self.privacy_btn = self._rail_button(nav, "shield", "Приватность", self._toggle_privacy, height=36)
         self.privacy_btn.pack(fill="x", pady=(6, 0))
 
-        ctk.CTkFrame(self, height=1, fg_color=SIDEBAR_BORDER).grid(row=2, column=0, sticky="ew",
-                                                                   padx=20, pady=10)
+        self._divider = ctk.CTkFrame(self, height=1, fg_color=SIDEBAR_BORDER)
+        self._divider.grid(row=2, column=0, sticky="ew", padx=20, pady=10)
         heading = ctk.CTkFrame(self, fg_color="transparent")
         heading.grid(row=3, column=0, sticky="ew", padx=(21, 14), pady=(0, 6))
         ctk.CTkLabel(heading, text="АККАУНТЫ", font=font(11, "bold"), text_color=NAV_MUTED).pack(side="left")
@@ -213,6 +214,15 @@ class SidebarFrame(ctk.CTkFrame):
         self._on_resize()
 
     def _on_resize(self, event=None):
+        # На низком экране сначала освобождаем место под действия аккаунта и «Выход».
+        short = self.winfo_height() < self._apply_widget_scaling(540)
+        if self._short_layout != short:
+            self._short_layout = short
+            for decoration in (self._brand, self._divider):
+                if short:
+                    decoration.grid_remove()
+                else:
+                    decoration.grid()
         tight = self.winfo_height() < self._apply_widget_scaling(620)
         if self._tight != tight:
             self._tight = tight

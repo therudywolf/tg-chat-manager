@@ -29,6 +29,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   keep the previous executables to roll back. Restoring those files cannot undo message deletion.
 
 ### Fixed
+- Kept account actions and Exit in view on short Windows desktops.
+- Gave the results and activity log button enough room at 100% and 125% scaling on Linux.
+- Pinned the dependency needed to generate release notices without installing the test suite.
 - Pyrogram initializes with an explicit event loop even on a fresh interpreter, after a previous loop
   has closed or in a worker thread. CLI commands create and close the client inside the running loop.
   Help and version queries run without importing Telegram libraries.

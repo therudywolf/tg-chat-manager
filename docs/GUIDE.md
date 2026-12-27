@@ -109,7 +109,7 @@ docker run -it -v "$(pwd):/app" tg-chat-manager login my_account
 docker run -it -v "$(pwd):/app" tg-chat-manager cli --chat-id -1001234567890
 ```
 
-Писалось и использовалось на Windows. Тесты проходят и на Linux (Ubuntu в CI, контейнер Debian под xvfb), остальное там руками не проверялось.
+Основная платформа - Windows. В Linux автоматические тесты интерфейса выполняются под Xvfb.
 
 ## Свой .exe
 
@@ -117,9 +117,9 @@ docker run -it -v "$(pwd):/app" tg-chat-manager cli --chat-id -1001234567890
 .\build.ps1
 ```
 
-Для локального комплекта Windows после успешной сборки выполните `python tools/release_notices.py --output dist/notices` тем же Python 3.12.10 с установленными зависимостями сборки и тестов. Инструмент проверяет обе копии EXE и поставку Python. Положите созданные `THIRD_PARTY_LICENSES.txt` и `REBUILD.zip` рядом с программой, `LICENSE`, `NOTICE` и [уведомлениями](../THIRD_PARTY_NOTICES.md).
+Для локального комплекта Windows после успешной сборки выполните `python tools/release_notices.py --output dist/notices` тем же Python 3.12.10 с зависимостями из `requirements-build.txt`. Инструмент проверяет обе копии EXE и поставку Python. Положите созданные `THIRD_PARTY_LICENSES.txt` и `REBUILD.zip` рядом с программой, `LICENSE`, `NOTICE`, [WINDOWS.txt](licenses/WINDOWS.txt) и [уведомлениями](../THIRD_PARTY_NOTICES.md).
 
-Сборка создаёт `TGChatManager.exe` и его копию `TGDeleter.exe` для старых ярлыков. Для обновления полностью закройте программу через «Выход» и положите оба файла в прежнюю папку с правом записи. Запускайте только один из них. Настройки, сессии и журнал `tg_deleter.log` остаются там же.
+Сборка создаёт `TGChatManager.exe` и его копию `TGDeleter.exe` для старых ярлыков. Для обновления выберите «Выход» и сделайте защищённую резервную копию папки программы. Распакуйте весь комплект в прежнюю папку, заменив файлы программы. Запускайте только один из них. Настройки, сессии и журнал `tg_deleter.log` остаются там же.
 
 После сборки `tools/check_exe.py` распаковывает `.exe` и ищет внутри пути этой машины: домашнюю папку, папку проекта, забытые `.pyc`. Если что-то нашлось, сборка завершается с ошибкой. Свой список слов, которых не должно быть в выпуске, проверяется так: `venv\Scripts\python tools\check_exe.py --words слова.txt`.
 

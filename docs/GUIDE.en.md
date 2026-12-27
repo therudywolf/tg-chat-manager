@@ -109,7 +109,7 @@ docker run -it -v "$(pwd):/app" tg-chat-manager login my_account
 docker run -it -v "$(pwd):/app" tg-chat-manager cli --chat-id -1001234567890
 ```
 
-Written and used on Windows. The test suite also passes on Linux (Ubuntu in CI, a Debian container under xvfb); nothing else was tried by hand there.
+Windows is the primary platform. Automated GUI tests on Linux run under Xvfb.
 
 ## Your own .exe
 
@@ -117,9 +117,9 @@ Written and used on Windows. The test suite also passes on Linux (Ubuntu in CI, 
 .\build.ps1
 ```
 
-After building, run `python tools/release_notices.py --output dist/notices` with the same Python 3.12.10 environment and the build and test dependencies installed. The tool checks both executable names and the Python runtime. Include `THIRD_PARTY_LICENSES.txt` and `REBUILD.zip` alongside the executables, `LICENSE`, `NOTICE` and the [component notices](../THIRD_PARTY_NOTICES.md).
+After building, run `python tools/release_notices.py --output dist/notices` with the same Python 3.12.10 environment and the dependencies from `requirements-build.txt` installed. The tool checks both executable names and the Python runtime. Include `THIRD_PARTY_LICENSES.txt` and `REBUILD.zip` alongside the executables, `LICENSE`, `NOTICE`, [WINDOWS.txt](licenses/WINDOWS.txt) and the [component notices](../THIRD_PARTY_NOTICES.md).
 
-The build produces `TGChatManager.exe` and a copy named `TGDeleter.exe` for existing shortcuts. To update, quit the app via “Выход” (Exit) and put both files in the same writable folder as before. Run only one of them. Settings, sessions and the `tg_deleter.log` file stay there.
+The build produces `TGChatManager.exe` and a copy named `TGDeleter.exe` for existing shortcuts. To update, quit via “Выход” (Exit) and make a secure backup of the application folder. Extract the entire ZIP into that folder, replacing the program files. Run only one of them. Settings, sessions and the `tg_deleter.log` file stay there.
 
 After the build, `tools/check_exe.py` unpacks the `.exe` and looks inside for paths of this machine: the home folder, the project folder, stray `.pyc` files. The build fails if it finds any. To look for your own list of words that must not be in a release: `venv\Scripts\python tools\check_exe.py --words words.txt`.
 

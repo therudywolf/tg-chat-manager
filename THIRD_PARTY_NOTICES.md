@@ -4,6 +4,7 @@ TG Chat Manager itself is under the PolyForm Noncommercial License 1.0.0 ([LICEN
 
 - `THIRD_PARTY_LICENSES.txt` contains the bundled notices and licence texts, including the Microsoft conditions from CPython's Windows distribution.
 - `REBUILD.zip` contains the application source needed for rebuilding, unmodified Python sources for Pyrogram and pystray, their notices, and instructions. The archive excludes settings, login sessions, chat data and developer files.
+- `WINDOWS.txt` contains the Windows build terms and update instructions.
 - `LICENSE` and `NOTICE` apply to TG Chat Manager itself. The project licence does not replace third-party licences.
 
 | Component | Used for | Licence |
